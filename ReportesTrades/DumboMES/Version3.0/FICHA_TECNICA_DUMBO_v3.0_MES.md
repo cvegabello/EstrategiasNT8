@@ -1,9 +1,9 @@
-# Ficha Técnica - Equipo Dumbo v4.1 (Re-armado Estricto T1 & Paciencia Relevos)
+# Ficha Técnica - Equipo Dumbo v4.1 (Re-armado Estricto T1 & Paciencia Máxima en Relevos - Opción A)
 
 ![Equipo Dumbo - Relevo en Equipo](EquipoDumboRelevos.jpg)
 
 ## 1. Identidad de la Versión
-* **Nombre de la Estrategia:** `Tick610_DumboES` (v4.1 MES / ES - "Re-armado Estricto T1 & Paciencia en Relevos")
+* **Nombre de la Estrategia:** `Tick610_DumboES` (v4.1 MES / ES - "Re-armado Estricto T1 & Paciencia Máxima en Relevos - Opción A")
 * **Archivo Fuente:** `\Custom\Strategies\Tick610\Tick610_DumboES.cs`
 * **Instrumento Primario:** Micro E-mini S&P 500 (`MES`)
 * **Instrumento Secundario (Auto-Escalable):** E-mini S&P 500 (`ES`)
@@ -14,8 +14,8 @@
 
 ---
 
-## 2. Concepto y Filosofía de Trading: El Ciclo de Vida Puro (ELI5)
-En la versión 4.1 resolvemos la frontera entre un **despegue inicial genuino (T1)** y la **continuación de la ola (Relevos T2+)**:
+## 2. Concepto y Filosofía de Trading: La Opción A (ELI5)
+En la versión 4.1 con **Opción A**, Dumbo domina el ciclo de vida perfecto de la tendencia:
 
 1. **Ticket 1 (El Auténtico Despegue con Re-armado Estricto):**
    * **Re-armado Obligatorio en el Canal (`isT1Armed`):** Un T1 únicamente puede nacer si el precio estuvo previamente **adentro del canal** (tocando o cerrando dentro de la Banda Azul 1.75).
@@ -24,12 +24,11 @@ En la versión 4.1 resolvemos la frontera entre un **despegue inicial genuino (T
    * **Stop Loss Dinámico con Colchón de 3 Ticks:** Anclado a 3 ticks detrás de la Banda Media viva (`keltnerBig.Midline[0] ± 3tk`).
    * Cobra con **TP Limit a +$60.00 USD** ($600 ES = 48 ticks).
 
-2. **Ticket 2 y 3 (Paciencia Activa en Relevos - Ventana de hasta 10 Barras):**
+2. **Ticket 2 y 3 (Paciencia Máxima en Relevos - Opción A durante toda la Ola):**
    * Al cobrar el TP de T1, el bot entra a su **descanso táctico de 3 barras** (`RelayCooldownBars = 3`).
-   * **Paciencia Activa (Opción 2):** Si durante o después del descanso el precio produce un retroceso temporal (ej. velas verdes en short que doblan la TEMA 9 o reducen distancia), el bot **NO aborta la campaña de inmediato** ni resetea para forzar un T1 falso. Se mantiene en acecho paciente durante una ventana de hasta **10 barras** (`RelayMaxWaitBars = 10`).
-   * Si en esa ventana de 10 barras la ola retoma su inercia a favor (TEMA 9 a favor + distancia $\ge 30$ ticks): **¡Pasa el testigo como T2!** Con su TP quirúrgico más cercano (+24 ticks = $30 USD) y SL escalonado anclado a la banda.
-   * **Cancelación Sana por Reingreso:** Si el precio retrocede profundamente y toca o cruza la Banda Gatillo hacia adentro, la campaña de relevos se cierra sanamente sin operar en contra, protegiendo el 100% de lo ganado.
-   * Si pasan las 10 barras de paciencia sin que el mercado retome fuerza, la ventana expira pacíficamente protegiendo el botín.
+   * **Paciencia Máxima (Opción A):** Si tras el descanso el precio hace un retroceso transitorio (ej. velas verdes en short que doblan la TEMA 9 o reducen distancia), el bot **NO aborta la campaña de inmediato** ni resetea para forzar un T1 falso. Se mantiene en **acecho paciente durante toda la ola mientras el precio continúe por fuera de la Banda Gatillo**.
+   * En el momento exacto en que la ola retoma su inercia a favor (TEMA 9 a favor + distancia $\ge 30$ ticks): **¡Pasa el testigo como T2!** Con su TP quirúrgico más cercano (+24 ticks = $30 USD) y SL escalonado anclado a la banda.
+   * **Cancelación Sana por Reingreso:** La campaña de relevos **SOLO se cancela definitivamente si el precio retrocede profundamente y toca o cruza la Banda Gatillo hacia adentro**. En ese momento, la campaña finaliza sanamente protegiendo el 100% de lo ganado y re-armando la pistola para un futuro T1 genuino.
 
 3. **Ticket 4 en adelante (El Gotero Blindado con Peaje Caro de 35 ticks):**
    * Exige peaje de $\ge 35$ ticks fuera de Banda Gatillo. TP de **+$20.00 USD** con SL ceñido a **+12 ticks adelante** de Banda Gatillo para blindar las ganancias acumuladas.
@@ -39,7 +38,7 @@ En la versión 4.1 resolvemos la frontera entre un **despegue inicial genuino (T
 
 ---
 
-## 3. Parámetros Nativos de Fábrica (Micro MES v4.1)
+## 3. Parámetros Nativos de Fábrica (Micro MES v4.1 - Opción A)
 
 ### A. Gestión de Posición
 * **Contratos:** 1 contrato (`Contracts = 1`). Monocontrato puro.
@@ -63,7 +62,7 @@ En la versión 4.1 resolvemos la frontera entre un **despegue inicial genuino (T
 * **TP Limit Tickets 2 y 3:** +$30.00 USD (24 ticks).
 * **TP Limit Tickets 4+:** +$20.00 USD (16 ticks).
 * **Barras de Descanso entre Relevos:** 3 barras (`RelayCooldownBars = 3`).
-* **Ventana Máxima de Paciencia en Relevos:** **10 barras** (`RelayMaxWaitBars = 10` - v4.1).
+* **Paciencia en Relevos:** **Opción A (Durante toda la ola)** mientras el precio esté por fuera de la Banda Gatillo.
 * **Distancia Mínima Relevos T2/T3:** $\ge 30$ ticks desde Banda Gatillo.
 * **Distancia Mínima Relevos T4+ (El Peaje Caro):** $\ge 35$ ticks desde Banda Gatillo.
 

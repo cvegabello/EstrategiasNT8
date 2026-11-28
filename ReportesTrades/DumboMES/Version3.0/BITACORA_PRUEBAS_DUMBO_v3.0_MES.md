@@ -1,17 +1,17 @@
-# Bitácora de Pruebas y Desempeño - Equipo Dumbo v4.1 (Micro MES - "Re-armado Estricto & Paciencia")
+# Bitácora de Pruebas y Desempeño - Equipo Dumbo v4.1 (Micro MES - "Opción A: Paciencia Máxima")
 
 Esta bitácora documenta las pruebas en Historical Playback de la **Campaña de Relevos en Equipo Monocontrato** de **Dumbo v4.1** en futuros del Micro E-mini S&P 500 (**MES**) en gráfica de **610 Ticks**.
 
 ---
 
-## 1. Novedades y Arquitectura v4.1 (Re-armado Estricto T1 & Paciencia en Relevos)
+## 1. Novedades y Arquitectura v4.1 (Opción A: Re-armado Estricto T1 & Paciencia Máxima en Relevos)
 1. **Re-armado Estricto de Ticket 1 en Canal (`isT1Armed`):**
    * El Ticket 1 **únicamente puede disparar si el precio provino de adentro del canal** (tocando o cerrando dentro de la Banda Azul 1.75).
    * Al cerrar un trade, la pistola queda desarmada. Si el precio continúa extendido por fuera, **NUNCA volverá a disparar un T1 falso en techos o fondos agotados**.
-2. **Paciencia Activa en Relevos (Ventana de 10 Barras):**
-   * Tras las 3 barras de descanso táctico, si el precio hace un retroceso transitorio que dobla la TEMA 9 o reduce distancia, el bot **mantiene la posta en acecho durante una ventana de hasta 10 barras** (`RelayMaxWaitBars = 10`).
-   * Si en esa ventana la ola retoma fuerza a favor, **¡dispara el relevo T2 con su TP más cercano (+24tk = $30 USD) y SL escalonado ceñido!**
-   * Si el precio retrocede profundamente y reingresa a la Banda Gatillo hacia adentro, la campaña de relevos se cierra sanamente sin operar en contra y se re-arma la pistola para un futuro T1 genuino.
+2. **Paciencia Máxima en Relevos (Opción A - Toda la Ola):**
+   * Tras las 3 barras de descanso táctico, el bot **mantiene la posta en acecho durante toda la ola mientras el precio continúe por fuera de la Banda Gatillo**.
+   * En el instante en que el retroceso cede y la ola retoma fuerza a favor (TEMA 9 a favor + distancia $\ge 30$ ticks), **¡dispara el relevo T2 con su TP más cercano (+24tk = $30 USD) y SL escalonado ceñido!**
+   * **Cancelación Sana por Reingreso:** La campaña de relevos **SOLO se cancela definitivamente si el precio retrocede profundamente y toca o cruza la Banda Gatillo hacia adentro**. En ese momento, finaliza sanamente sin operar en contra y se re-arma la pistola para un futuro T1 genuino.
 3. **Gatillo en Banda Pequeña 1.75 (Línea Azul por Defecto):**
    * Mantiene el selector `BandaGatillo` con opción de Banda Azul 1.75 (default) o Banda Grande 3.5.
 4. **Colchón de Stop Loss en 3 Ticks (Default):**
