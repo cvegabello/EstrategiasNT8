@@ -1,32 +1,29 @@
-# Bitácora de Pruebas y Desempeño - Equipo Dumbo v4.0 (Micro MES - "Despegue Temprano")
+# Bitácora de Pruebas y Desempeño - Equipo Dumbo v4.1 (Micro MES - "Re-armado Estricto & Paciencia")
 
-Esta bitácora documenta las pruebas en Historical Playback de la **Campaña de Relevos en Equipo Monocontrato** de **Dumbo v4.0** en futuros del Micro E-mini S&P 500 (**MES**) en gráfica de **610 Ticks**.
+Esta bitácora documenta las pruebas en Historical Playback de la **Campaña de Relevos en Equipo Monocontrato** de **Dumbo v4.1** en futuros del Micro E-mini S&P 500 (**MES**) en gráfica de **610 Ticks**.
 
 ---
 
-## 1. Novedades y Arquitectura v4.0 (Despegue Temprano Banda Azul 1.75)
-1. **Gatillo en Banda Pequeña 1.75 (Línea Azul por Defecto):**
-   * Dispara el despegue inicial (Ticket 1) cuando el precio rompe y flota por fuera de la **Banda Azul 1.75**, capturando el impulso desde el inicio de la expansión de volatilidad antes de que el precio llegue a la Banda 3.5.
-   * Incluye selector configurable `BandaGatillo` para elegir entre `BandaAzul175` (default v4.0) y `BandaGrande35` (clásica).
-2. **Filtro Macro EMA 200 Intacto:**
-   * Mantiene estricta la exigencia de $\ge 40$ barras continuas de la EMA 200 en el abismo opuesto de la Banda 3.5 para garantizar una tendencia macro totalmente madura e irreversible.
-3. **Colchón de Stop Loss en 3 Ticks (v4.0 Default):**
-   * El SL dinámico vivo de Ticket 1 se ubica a **3 ticks detrás de la Banda Media viva** (`keltnerBig.Midline[0] ± 3tk`), blindando los trades de retrocesos milimétricos y asegurando los cobros de $60 USD.
-4. **Campaña por Relevos ($60 / $30 / $20) desde Banda Gatillo:**
+## 1. Novedades y Arquitectura v4.1 (Re-armado Estricto T1 & Paciencia en Relevos)
+1. **Re-armado Estricto de Ticket 1 en Canal (`isT1Armed`):**
+   * El Ticket 1 **únicamente puede disparar si el precio provino de adentro del canal** (tocando o cerrando dentro de la Banda Azul 1.75).
+   * Al cerrar un trade, la pistola queda desarmada. Si el precio continúa extendido por fuera, **NUNCA volverá a disparar un T1 falso en techos o fondos agotados**.
+2. **Paciencia Activa en Relevos (Ventana de 10 Barras):**
+   * Tras las 3 barras de descanso táctico, si el precio hace un retroceso transitorio que dobla la TEMA 9 o reduce distancia, el bot **mantiene la posta en acecho durante una ventana de hasta 10 barras** (`RelayMaxWaitBars = 10`).
+   * Si en esa ventana la ola retoma fuerza a favor, **¡dispara el relevo T2 con su TP más cercano (+24tk = $30 USD) y SL escalonado ceñido!**
+   * Si el precio retrocede profundamente y reingresa a la Banda Gatillo hacia adentro, la campaña de relevos se cierra sanamente sin operar en contra y se re-arma la pistola para un futuro T1 genuino.
+3. **Gatillo en Banda Pequeña 1.75 (Línea Azul por Defecto):**
+   * Mantiene el selector `BandaGatillo` con opción de Banda Azul 1.75 (default) o Banda Grande 3.5.
+4. **Colchón de Stop Loss en 3 Ticks (Default):**
+   * El SL dinámico vivo de Ticket 1 se ubica a **3 ticks detrás de la Banda Media viva** (`keltnerBig.Midline[0] ± 3tk`).
+5. **Campaña por Relevos ($60 / $30 / $20) desde Banda Gatillo:**
    * **Ticket 1:** Despegue inicial con meta de **+$60.00 USD** ($600 ES = 48 ticks).
-   * **Tickets 2 y 3:** Relevos con meta calibrada a **+$30.00 USD** cada uno ($300 ES = 24 ticks), exigiendo $\ge 30$ ticks desde la Banda Gatillo seleccionada y confirmación de TEMA 9.
-   * **Ticket 4 en adelante:** Gotero de **+$20.00 USD** ($200 ES = 16 ticks), exigiendo **Peaje Caro de $\ge 35$ ticks** fuera y **SL Ceñido a +12 ticks adelante de Banda Gatillo** para blindar los $120 USD acumulados.
-5. **Descanso Táctico en Relevos (3 Barras):**
-   * Al cobrar el TP, el bot da un respiro de **3 barras** (`RelayCooldownBars = 3`) permitiendo que la absorción y rebotes contra la mecha sucedan fuera del mercado.
-6. **Filtro de Inercia TEMA 9 en Relevos:**
-   * Al concluir las 3 barras de descanso, el bot exige que la **TEMA 9 conserve la fuerza a favor** (`tema9[0] < tema9[1]` en short, `>` en long). Si el precio rebotó, TEMA 9 se dobla y el pase de posta se **aborta automáticamente**, protegiendo el botín ganado.
-7. **Cuarentena en 0 Minutos:**
-   * Desactivada por defecto (`QuarantineMinutes = 0`), gobernada sanamente por las 3 barras de enfriamiento estructurales de Ticket 1 para no enjaular la operativa en megatendencias.
-8. **Pausa Táctica de Confirmación EMA 40b (T1):**
-   * Si el precio ya venía flotando afuera antes de que la EMA 200 completara sus 40 barras en el abismo, **NO se dispara en la barra 40**. Espera que termine esa barra y evalúa en la siguiente barra (41+) para evitar entrar en trampas de rebote.
-9. **Alerta de Fina Coquetería EMA 40b:**
-   * Al alcanzar exactamente 40 barras continuas en abismo, emite sonido configurable (`Ding.wav`), dibuja flecha y texto en la gráfica, e imprime reporte destacado en el log.
-10. **Stop Loss Escalonado Dinámico (Opción B para T2/T3):** Trailing vivo anclado a Banda Gatillo, con avances de +12tk (Stage 1 $\ge 35$tk) y +20tk (Stage 2 $\ge 40$tk).
+   * **Tickets 2 y 3:** Relevos de **+$30.00 USD** ($300 ES = 24 ticks).
+   * **Ticket 4 en adelante:** Gotero de **+$20.00 USD** ($200 ES = 16 ticks) con peaje de $\ge 35$ ticks y SL ceñido a +12 ticks adelante de la banda.
+6. **Cuarentena en 0 Minutos:**
+   * Desactivada por defecto (`QuarantineMinutes = 0`), gobernada estructuralmente por el ciclo de re-armado en el canal.
+7. **Pausa Táctica de Confirmación EMA 40b (T1) y Alerta Fina Coquetería:**
+   * Pausa táctica de 1 barra si precio flotaba antes de la barra 40 de EMA, campanita `Ding.wav` y flecha dorada en gráfica.
 
 ---
 

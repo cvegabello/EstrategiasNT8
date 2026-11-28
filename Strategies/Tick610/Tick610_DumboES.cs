@@ -20,7 +20,7 @@ using NinjaTrader.NinjaScript.DrawingTools;
 // =========================================================================================================
 // ESTRATEGIA: Tick610_DumboES - "Equipo Dumbo: Relevo en Equipo Monocontrato"
 // Desarrollada con Pedagogía y Mentoría de Trading para Gráficas de 610 Ticks en Futuros ES / MES.
-// VERSIÓN: 4.0 - "Equipo Dumbo V4.0: Despegue Temprano Banda Azul 1.75" (Gatillo Banda Pequeña 1.75 | Colchón 3tk)
+// VERSIÓN: 4.1 - "Equipo Dumbo V4.1: Re-armado Estricto T1 en Canal & Paciencia en Relevos"
 //
 // CONCEPTO (ELI5):
 //   Dumbo es el elefante volador. En lugar de exponer un solo contrato a un retroceso salvaje de la tendencia,
@@ -52,7 +52,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     public class Tick610_DumboES : Strategy
     {
         #region Constantes Centralizadas
-        private const string STRATEGY_VERSION = "4.0";
+        private const string STRATEGY_VERSION = "4.1";
         #endregion
 
         #region Enumeraciones
@@ -86,9 +86,13 @@ namespace NinjaTrader.NinjaScript.Strategies
         private int barsEmaBelowOppositeCount = 0; // Conteo de barras donde EMA 200 está por debajo de la banda opuesta (para Longs)
         private int barsEmaAboveOppositeCount = 0; // Conteo de barras donde EMA 200 está por encima de la banda opuesta (para Shorts)
 
-        // Contadores de Velas Consecutivas Flotando Fuera de Banda 3.5
-        private int floatingBarsLongCount  = 0; // Barras consecutivas con Low > Upper 3.5
-        private int floatingBarsShortCount = 0; // Barras consecutivas con High < Lower 3.5
+        // Contadores de Velas Consecutivas Flotando Fuera de Banda Gatillo
+        private int floatingBarsLongCount  = 0; // Barras consecutivas flotando por fuera de Banda Gatillo
+        private int floatingBarsShortCount = 0; // Barras consecutivas flotando por fuera de Banda Gatillo
+
+        // Control de Re-armado de Ticket 1 (v4.1: Debe haber tocado/estado adentro del canal antes de disparar T1)
+        private bool isT1ArmedLong  = false; // Requiere que el precio haya estado adentro de Banda Gatillo Superior
+        private bool isT1ArmedShort = false; // Requiere que el precio haya estado adentro de Banda Gatillo Inferior
 
         // Control de la Campaña de Relevos (Equipo Dumbo v3.0)
         private int            currentTicketNumber      = 0;     // 0 = Esperando T1, 1 = T1 activo, 2 = T2 activo, etc.
@@ -122,7 +126,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description                                 = "Tick610_DumboES v4.0: Despegue Temprano Banda Azul 1.75, Campaña de Relevos Monocontrato, TPs $60/$30/$20, Colchón SL 3tk, Peaje 35tk y Cuarentena 0m.";
+                Description                                 = "Tick610_DumboES v4.1: Re-armado Estricto T1 en Canal, Paciencia en Relevos (Ventana 10b), Despegue Banda Azul 1.75, TPs $60/$30/$20.";
                 Name                                        = "Tick610_DumboES";
                 Calculate                                   = Calculate.OnBarClose; // Ejecución limpia al cierre de barra
                 EntriesPerDirection                         = 1;
@@ -140,7 +144,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BarsRequiredToTrade                         = 200;
 
                 // 01. Información de Versión
-                Version                                     = string.Format("v{0} (Dumbo v4.0 Azul 1.75: T1 $60 | T2/T3 $30 | T4+ $20 [Colchón {1}tk])", STRATEGY_VERSION, SlBufferTicks);
+                Version                                     = string.Format("v{0} (Dumbo v4.1: Re-armado T1 | Relevos Ventana {1}b | Colchón {2}tk)", STRATEGY_VERSION, RelayMaxWaitBars, SlBufferTicks);
 
                 // 02. Gestión de Posición
                 Contracts                                   = 1;      // Número de contratos a operar (estricto monocontrato)
@@ -175,7 +179,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Ticket4PlusTpDollars                        = 20.0;   // TP Limit Tickets 4+: $20 MES / $200 ES (16 ticks = 4 pts)
 
                 // 07. Campaña de Relevos: Distancias Mínimas y Relevos
-                RelayCooldownBars                           = 3;      // Barras de descanso táctico entre relevos (3 barras v3.4)
+                RelayCooldownBars                           = 3;      // Barras de descanso táctico entre relevos (3 barras)
+                RelayMaxWaitBars                            = 10;     // Ventana máxima de espera/paciencia en barras tras cobrar TP para tomar relevo (v4.1: 10 barras)
                 RelayMinDistanceTicks                       = 30;     // Ticks mínimos fuera de Banda 3.5 para habilitar Tickets 2 y 3
                 RelayLateMinDistanceTicks                   = 35;     // Ticks mínimos fuera de Banda 3.5 para habilitar Tickets 4 en adelante (El Peaje Caro)
 
@@ -208,6 +213,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 waitingForNextRelay     = false;
                 relayCheckBar           = -1;
                 dumboQuarantineEndTime  = DateTime.MinValue;
+                isT1ArmedLong           = false;
+                isT1ArmedShort          = false;
                 lastReportedTradeCount  = (SystemPerformance != null && SystemPerformance.AllTrades != null) ? SystemPerformance.AllTrades.Count : 0;
 
                 // Instanciación de Indicadores Técnicos en memoria
@@ -347,7 +354,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                     if (currentTicketNumber <= 1)
                     {
-                        // FALLO DE PRIMER ENVIÓN: NO entra en cuarentena, sigue acechando Ticket 1
+                        // FALLO DE PRIMER ENVIÓN: T1 queda desarmado si aún sigue por fuera
+                        if (relayDirection == MarketPosition.Long && Low[0] > GetTriggerBandUpper(0)) isT1ArmedLong = false;
+                        if (relayDirection == MarketPosition.Short && High[0] < GetTriggerBandLower(0)) isT1ArmedShort = false;
                         Print(string.Format("*************************************************************************************************************\n" +
                                              "{0} - [EQUIPO DUMBO v{1} | FALLO PRIMER ENVIÓN (TICKET 1)] Salida por Stop Loss ({2:C2} USD).\n" +
                                              ">>> NO ENTRA EN CUARENTENA: Esperando {3} barras de enfriamiento para volver a acechar mientras EMA 200 siga en abismo.\n" +
@@ -373,12 +382,13 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         // =================================================================================================
-        // EVALUAR SIGUIENTE RELEVO: Tras descanso táctico, evalúa Distancia Pura Y Fuerza TEMA 9 (v3.4)
+        // EVALUAR SIGUIENTE RELEVO: Paciencia activa en Relevos (Ventana de hasta RelayMaxWaitBars - v4.1)
         // =================================================================================================
         private void EvaluarSiguienteRelevo()
         {
             int nextTicket = lastCompletedTicket + 1;
             int reqDistance = (lastCompletedTicket >= 3) ? RelayLateMinDistanceTicks : RelayMinDistanceTicks;
+            int elapsedBarsSinceTp = CurrentBar - relayCheckBar;
 
             double currentDist = 0.0;
             bool distanceOk = false;
@@ -388,6 +398,29 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             double triggerUpper = GetTriggerBandUpper(0);
             double triggerLower = GetTriggerBandLower(0);
+
+            // Condición de cancelación inmediata: si el precio retrocede profundamente y entra al canal
+            bool enteredChannel = false;
+            if (relayDirection == MarketPosition.Long && Low[0] <= triggerUpper)
+                enteredChannel = true;
+            else if (relayDirection == MarketPosition.Short && High[0] >= triggerLower)
+                enteredChannel = true;
+
+            if (enteredChannel)
+            {
+                // El precio retrocedió y cruzó hacia adentro de la Banda Gatillo: ¡Campaña terminada sanamente!
+                dumboQuarantineEndTime = (QuarantineMinutes > 0) ? Time[0].AddMinutes(QuarantineMinutes) : DateTime.MinValue;
+                waitingForNextRelay = false;
+                Print(string.Format("*************************************************************************************************************\n" +
+                                    "{0} - [EQUIPO DUMBO v{1} | FIN DE CAMPAÑA POR RELEVOS]\n" +
+                                    ">>> MOTIVO: El precio reingresó a la Banda Gatillo ({2}). Relevo T{3} cancelado sanamente.\n" +
+                                    ">>> CUARENTENA: {4} minutos. Ganancias acumuladas protegidas en el bolsillo.\n" +
+                                    "*************************************************************************************************************",
+                    Time[0], STRATEGY_VERSION, GetTriggerBandName(), nextTicket, QuarantineMinutes));
+                lastCompletedTicket = 0;
+                currentTicketNumber = 0;
+                return;
+            }
 
             if (relayDirection == MarketPosition.Long)
             {
@@ -401,8 +434,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 else if (!emaOk)
                     rejectReason = string.Format("Pendiente EMA 200 en contra [ema200[0]: {0:F2} < ema200[{1}]: {2:F2}]", ema200[0], EmaSlopeLookback, ema200[EmaSlopeLookback]);
                 else if (!temaOk)
-                    rejectReason = string.Format("TEMA 9 perdió fuerza / se dobló a la baja [tema9[0]: {0:F2} <= tema9[1]: {1:F2} | tema9[{2}]: {3:F2}]. Pase de relevo T{4} abortado para no entrar en rebote",
-                        tema9[0], tema9[1], TemaSlopeLookback, tema9[TemaSlopeLookback], nextTicket);
+                    rejectReason = string.Format("TEMA 9 perdió fuerza / se dobló a la baja [tema9[0]: {0:F2} <= tema9[1]: {1:F2} | tema9[{2}]: {3:F2}]",
+                        tema9[0], tema9[1], TemaSlopeLookback, tema9[TemaSlopeLookback]);
             }
             else if (relayDirection == MarketPosition.Short)
             {
@@ -416,30 +449,38 @@ namespace NinjaTrader.NinjaScript.Strategies
                 else if (!emaOk)
                     rejectReason = string.Format("Pendiente EMA 200 en contra [ema200[0]: {0:F2} > ema200[{1}]: {2:F2}]", ema200[0], EmaSlopeLookback, ema200[EmaSlopeLookback]);
                 else if (!temaOk)
-                    rejectReason = string.Format("TEMA 9 perdió fuerza / se dobló al alza [tema9[0]: {0:F2} >= tema9[1]: {1:F2} | tema9[{2}]: {3:F2}]. Pase de relevo T{4} abortado para no entrar en rebote",
-                        tema9[0], tema9[1], TemaSlopeLookback, tema9[TemaSlopeLookback], nextTicket);
+                    rejectReason = string.Format("TEMA 9 perdió fuerza / se dobló al alza [tema9[0]: {0:F2} >= tema9[1]: {1:F2} | tema9[{2}]: {3:F2}]",
+                        tema9[0], tema9[1], TemaSlopeLookback, tema9[TemaSlopeLookback]);
             }
 
-            // RELEVO v3.4 (DUMBO RECARGADO): Exige distancia exterior Y confirmación de que TEMA 9 no se dobló en contra
+            // RELEVO v4.1: Si se dan todas las condiciones dentro de la ventana de espera, ¡DISPARA!
             if (distanceOk && emaOk && temaOk)
             {
-                // ¡El testigo pasa de mano en mano con inercia confirmada! Dispara el siguiente Dumbo
                 EjecutarRelevo(nextTicket, relayDirection, currentDist);
                 waitingForNextRelay = false;
             }
             else
             {
-                // La ola se calmó, perdió distancia o la TEMA 9 se dobló: Fin de la campaña protegiendo el botín
-                dumboQuarantineEndTime = (QuarantineMinutes > 0) ? Time[0].AddMinutes(QuarantineMinutes) : DateTime.MinValue;
-                waitingForNextRelay = false;
-                Print(string.Format("*************************************************************************************************************\n" +
-                                    "{0} - [EQUIPO DUMBO v{1} | FIN DE CAMPAÑA POR RELEVOS - T{2} NO DISPARA]\n" +
-                                    ">>> MOTIVO: {3}.\n" +
-                                    ">>> CUARENTENA: {4} minutos. Ganancias acumuladas protegidas en el bolsillo.\n" +
-                                    "*************************************************************************************************************",
-                    Time[0], STRATEGY_VERSION, nextTicket, rejectReason, QuarantineMinutes));
-                lastCompletedTicket = 0;
-                currentTicketNumber = 0;
+                // Si aún estamos dentro de la ventana máxima de paciencia (RelayMaxWaitBars), seguimos esperando en la siguiente barra
+                if (elapsedBarsSinceTp < RelayMaxWaitBars)
+                {
+                    // Paciencia activa: no aborta la campaña todavía, espera a que el precio retome fuerza o expire la ventana
+                    return;
+                }
+                else
+                {
+                    // Expiró la ventana de espera máxima de paciencia (10 barras): Fin de campaña
+                    dumboQuarantineEndTime = (QuarantineMinutes > 0) ? Time[0].AddMinutes(QuarantineMinutes) : DateTime.MinValue;
+                    waitingForNextRelay = false;
+                    Print(string.Format("*************************************************************************************************************\n" +
+                                        "{0} - [EQUIPO DUMBO v{1} | VENTANA DE RELEVO EXPIRADA - T{2} NO DISPARA]\n" +
+                                        ">>> MOTIVO: Tras {3} barras de espera después del TP, {4}.\n" +
+                                        ">>> FIN DE CAMPAÑA: Cuarentena {5} min. Ganancias acumuladas protegidas en el bolsillo.\n" +
+                                        "*************************************************************************************************************",
+                        Time[0], STRATEGY_VERSION, nextTicket, elapsedBarsSinceTp, rejectReason, QuarantineMinutes));
+                    lastCompletedTicket = 0;
+                    currentTicketNumber = 0;
+                }
             }
         }
 
@@ -533,18 +574,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         // =================================================================================================
-        // EVALUACIÓN DE ENTRADAS PARA TICKET 1: Dispara el despegue inicial
+        // EVALUACIÓN DE ENTRADAS PARA TICKET 1: Dispara el despegue inicial (Exige Pistola Re-armada v4.1)
         // =================================================================================================
         private void EvaluarEntradasTicket1()
         {
             // === 1. TICKET 1 LONG (DESPEGUE ALCISTA) ===
-            if (floatingBarsLongCount >= FloatingBarsRequired)
+            // REGLA DE ORO v4.1: Exige que el precio haya provenido de adentro del canal (isT1ArmedLong = true)
+            if (isT1ArmedLong && floatingBarsLongCount >= FloatingBarsRequired)
             {
                 // REGLA v3.3 (PAUSA TÁCTICA DE CONFIRMACIÓN SI EL PRECIO ESPERÓ A LA EMA):
-                // Si el precio YA venía flotando por fuera (floatingBarsLongCount > FloatingBarsRequired)
-                // y la EMA 200 apenas acaba de completar su barra 40 (barsEmaBelowOppositeCount == MinBarsEmaOpposite),
-                // no entramos a ciegas en esta barra 40; dejamos que cierre y evaluamos al cierre de la siguiente (barra 41+).
-                // Si la EMA ya venía con > 40 barras cuando el precio rompió y dio sus 3 barras flotando, el disparo es inmediato.
                 if (floatingBarsLongCount > FloatingBarsRequired && barsEmaBelowOppositeCount == MinBarsEmaOpposite)
                 {
                     Print(string.Format("{0} - [EQUIPO DUMBO v{1} | PAUSA TÁCTICA T1 LONG] EMA 200 completó {2}b con precio ya flotando ({3}b). Esperando 1 barra de confirmación...",
@@ -561,19 +599,18 @@ namespace NinjaTrader.NinjaScript.Strategies
                     && (!RequireEmaSlope || (ema200[0] >= ema200[EmaSlopeLookback]))
                     && (!RequireTemaSlope || (tema9[0] > tema9[1] && tema9[0] > tema9[TemaSlopeLookback])))
                 {
+                    // Disparo T1 Long: Se desarma la pistola hasta que vuelva a entrar al canal
+                    isT1ArmedLong = false;
                     EjecutarTicket1Long(separationTicks, temaSlope, emaSlope);
                     return;
                 }
             }
 
             // === 2. TICKET 1 SHORT (DESPEGUE BAJISTA) ===
-            if (floatingBarsShortCount >= FloatingBarsRequired)
+            // REGLA DE ORO v4.1: Exige que el precio haya provenido de adentro del canal (isT1ArmedShort = true)
+            if (isT1ArmedShort && floatingBarsShortCount >= FloatingBarsRequired)
             {
                 // REGLA v3.3 (PAUSA TÁCTICA DE CONFIRMACIÓN SI EL PRECIO ESPERÓ A LA EMA):
-                // Si el precio YA venía flotando por fuera (floatingBarsShortCount > FloatingBarsRequired)
-                // y la EMA 200 apenas acaba de completar su barra 40 (barsEmaAboveOppositeCount == MinBarsEmaOpposite),
-                // no entramos a ciegas en esta barra 40; dejamos que cierre y evaluamos al cierre de la siguiente (barra 41+).
-                // Si la EMA ya venía con > 40 barras cuando el precio rompió y dio sus 3 barras flotando, el disparo es inmediato.
                 if (floatingBarsShortCount > FloatingBarsRequired && barsEmaAboveOppositeCount == MinBarsEmaOpposite)
                 {
                     Print(string.Format("{0} - [EQUIPO DUMBO v{1} | PAUSA TÁCTICA T1 SHORT] EMA 200 completó {2}b con precio ya flotando ({3}b). Esperando 1 barra de confirmación...",
@@ -590,6 +627,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                     && (!RequireEmaSlope || (ema200[0] <= ema200[EmaSlopeLookback]))
                     && (!RequireTemaSlope || (tema9[0] < tema9[1] && tema9[0] < tema9[TemaSlopeLookback])))
                 {
+                    // Disparo T1 Short: Se desarma la pistola hasta que vuelva a entrar al canal
+                    isT1ArmedShort = false;
                     EjecutarTicket1Short(separationTicks, temaSlope, emaSlope);
                     return;
                 }
@@ -817,12 +856,28 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (isFloatingLong)
                 floatingBarsLongCount++;
             else
+            {
                 floatingBarsLongCount = 0;
+                // El precio tocó o cerró adentro del canal superior: ¡Se re-arma T1 Long!
+                if (!isT1ArmedLong)
+                {
+                    isT1ArmedLong = true;
+                    // Print(string.Format("{0} - [DUMBO v{1}] Precio reingresó a la Banda Gatillo Superior. Pistola T1 LONG RE-ARMADA.", Time[0], STRATEGY_VERSION));
+                }
+            }
 
             if (isFloatingShort)
                 floatingBarsShortCount++;
             else
+            {
                 floatingBarsShortCount = 0;
+                // El precio tocó o cerró adentro del canal inferior: ¡Se re-arma T1 Short!
+                if (!isT1ArmedShort)
+                {
+                    isT1ArmedShort = true;
+                    // Print(string.Format("{0} - [DUMBO v{1}] Precio reingresó a la Banda Gatillo Inferior. Pistola T1 SHORT RE-ARMADA.", Time[0], STRATEGY_VERSION));
+                }
+            }
         }
 
         // =================================================================================================
@@ -1091,6 +1146,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(1, 10)]
         [Display(Name = "Barras de Descanso entre Relevos", Description = "Número de barras de respiro táctico tras cobrar TP antes de evaluar pasar el testigo al siguiente relevo (por defecto: 3 barras)", GroupName = "07. Campaña Relevos: Distancias Exteriores", Order = 0)]
         public int RelayCooldownBars { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(3, 30)]
+        [Display(Name = "Ventana Máxima Espera Relevos (Barras)", Description = "Paciencia máxima en barras tras cobrar TP para esperar que se alineen las condiciones del siguiente relevo antes de expirar (por defecto: 10 barras - v4.1)", GroupName = "07. Campaña Relevos: Distancias Exteriores", Order = 1)]
+        public int RelayMaxWaitBars { get; set; }
 
         [NinjaScriptProperty]
         [Range(10, 100)]
