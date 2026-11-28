@@ -1,17 +1,19 @@
-# Bitácora de Pruebas y Desempeño - Equipo Dumbo v4.1 (Micro MES - "Opción A: Paciencia Máxima")
+# Bitácora de Pruebas y Desempeño - Equipo Dumbo v4.1 (Micro MES - "Re-armado Estricto & Relevo 3b")
 
 Esta bitácora documenta las pruebas en Historical Playback de la **Campaña de Relevos en Equipo Monocontrato** de **Dumbo v4.1** en futuros del Micro E-mini S&P 500 (**MES**) en gráfica de **610 Ticks**.
 
 ---
 
-## 1. Novedades y Arquitectura v4.1 (Opción A: Re-armado Estricto T1 & Paciencia Máxima en Relevos)
+## 1. Novedades y Arquitectura v4.1 (Re-armado Estricto T1 & Relevo Quirúrgico a 3 Barras)
 1. **Re-armado Estricto de Ticket 1 en Canal (`isT1Armed`):**
    * El Ticket 1 **únicamente puede disparar si el precio provino de adentro del canal** (tocando o cerrando dentro de la Banda Azul 1.75).
    * Al cerrar un trade, la pistola queda desarmada. Si el precio continúa extendido por fuera, **NUNCA volverá a disparar un T1 falso en techos o fondos agotados**.
-2. **Paciencia Máxima en Relevos (Opción A - Toda la Ola):**
-   * Tras las 3 barras de descanso táctico, el bot **mantiene la posta en acecho durante toda la ola mientras el precio continúe por fuera de la Banda Gatillo**.
-   * En el instante en que el retroceso cede y la ola retoma fuerza a favor (TEMA 9 a favor + distancia $\ge 30$ ticks), **¡dispara el relevo T2 con su TP más cercano (+24tk = $30 USD) y SL escalonado ceñido!**
-   * **Cancelación Sana por Reingreso:** La campaña de relevos **SOLO se cancela definitivamente si el precio retrocede profundamente y toca o cruza la Banda Gatillo hacia adentro**. En ese momento, finaliza sanamente sin operar en contra y se re-arma la pistola para un futuro T1 genuino.
+2. **Relevo Quirúrgico Estricto a 3 Barras:**
+   * Al cobrar el TP de T1, el bot da un respiro de **3 barras** (`RelayCooldownBars = 3`).
+   * En la barra 3 evalúa inercia (**TEMA 9 a favor + distancia $\ge 30$ ticks**):
+     * Si está alineado: **¡Dispara T2 con TP de +$30 USD (+24 ticks) y SL escalonado ceñido!**
+     * Si no cumple: **Rechaza el relevo inmediatamente**, cerrando la campaña y protegiendo el 100% de la ganancia en el bolsillo.
+   * Al cerrar la campaña, el bot **no fuerza ningún trade** y espera pacientemente a que el precio regrese al interior del canal para re-armar el próximo T1.
 3. **Gatillo en Banda Pequeña 1.75 (Línea Azul por Defecto):**
    * Mantiene el selector `BandaGatillo` con opción de Banda Azul 1.75 (default) o Banda Grande 3.5.
 4. **Colchón de Stop Loss en 3 Ticks (Default):**

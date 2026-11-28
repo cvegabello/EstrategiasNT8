@@ -1,9 +1,9 @@
-# Ficha Técnica - Equipo Dumbo v4.1 (Re-armado Estricto T1 & Paciencia Máxima en Relevos - Opción A)
+# Ficha Técnica - Equipo Dumbo v4.1 (Re-armado Estricto T1 & Relevo Quirúrgico 3b)
 
 ![Equipo Dumbo - Relevo en Equipo](EquipoDumboRelevos.jpg)
 
 ## 1. Identidad de la Versión
-* **Nombre de la Estrategia:** `Tick610_DumboES` (v4.1 MES / ES - "Re-armado Estricto T1 & Paciencia Máxima en Relevos - Opción A")
+* **Nombre de la Estrategia:** `Tick610_DumboES` (v4.1 MES / ES - "Re-armado Estricto T1 & Relevo Quirúrgico Estricto a 3 Barras")
 * **Archivo Fuente:** `\Custom\Strategies\Tick610\Tick610_DumboES.cs`
 * **Instrumento Primario:** Micro E-mini S&P 500 (`MES`)
 * **Instrumento Secundario (Auto-Escalable):** E-mini S&P 500 (`ES`)
@@ -14,8 +14,8 @@
 
 ---
 
-## 2. Concepto y Filosofía de Trading: La Opción A (ELI5)
-En la versión 4.1 con **Opción A**, Dumbo domina el ciclo de vida perfecto de la tendencia:
+## 2. Concepto y Filosofía de Trading: La Regla de Oro (ELI5)
+En la versión 4.1 se logra el balance perfecto entre agresividad para cobrar y disciplina de cirujano para proteger el botín:
 
 1. **Ticket 1 (El Auténtico Despegue con Re-armado Estricto):**
    * **Re-armado Obligatorio en el Canal (`isT1Armed`):** Un T1 únicamente puede nacer si el precio estuvo previamente **adentro del canal** (tocando o cerrando dentro de la Banda Azul 1.75).
@@ -24,11 +24,12 @@ En la versión 4.1 con **Opción A**, Dumbo domina el ciclo de vida perfecto de 
    * **Stop Loss Dinámico con Colchón de 3 Ticks:** Anclado a 3 ticks detrás de la Banda Media viva (`keltnerBig.Midline[0] ± 3tk`).
    * Cobra con **TP Limit a +$60.00 USD** ($600 ES = 48 ticks).
 
-2. **Ticket 2 y 3 (Paciencia Máxima en Relevos - Opción A durante toda la Ola):**
+2. **Ticket 2 y 3 (Relevo Quirúrgico Estricto a 3 Barras):**
    * Al cobrar el TP de T1, el bot entra a su **descanso táctico de 3 barras** (`RelayCooldownBars = 3`).
-   * **Paciencia Máxima (Opción A):** Si tras el descanso el precio hace un retroceso transitorio (ej. velas verdes en short que doblan la TEMA 9 o reducen distancia), el bot **NO aborta la campaña de inmediato** ni resetea para forzar un T1 falso. Se mantiene en **acecho paciente durante toda la ola mientras el precio continúe por fuera de la Banda Gatillo**.
-   * En el momento exacto en que la ola retoma su inercia a favor (TEMA 9 a favor + distancia $\ge 30$ ticks): **¡Pasa el testigo como T2!** Con su TP quirúrgico más cercano (+24 ticks = $30 USD) y SL escalonado anclado a la banda.
-   * **Cancelación Sana por Reingreso:** La campaña de relevos **SOLO se cancela definitivamente si el precio retrocede profundamente y toca o cruza la Banda Gatillo hacia adentro**. En ese momento, la campaña finaliza sanamente protegiendo el 100% de lo ganado y re-armando la pistola para un futuro T1 genuino.
+   * **Evaluación Estricta en Barra 3:**
+     * Si tras las 3 barras de descanso el precio mantiene inercia limpia (**TEMA 9 a favor + distancia $\ge 30$ ticks**): **¡Pasa el testigo inmediatamente como T2!** Con su TP quirúrgico más cercano (+24 ticks = $30 USD) y SL escalonado anclado a la banda.
+     * Si NO se cumplen las condiciones (la TEMA 9 se dobló en rebote o la distancia cayó de 30 ticks): **Se RECHAZA el relevo de inmediato**, finalizando la campaña y blindando el 100% de la ganancia obtenida en el bolsillo.
+   * **Sin T1 Falso:** Al terminar la campaña, el bot **NO forzará ningún T1**. Esperará pacientemente a que el precio regrese al interior del canal para el siguiente ciclo.
 
 3. **Ticket 4 en adelante (El Gotero Blindado con Peaje Caro de 35 ticks):**
    * Exige peaje de $\ge 35$ ticks fuera de Banda Gatillo. TP de **+$20.00 USD** con SL ceñido a **+12 ticks adelante** de Banda Gatillo para blindar las ganancias acumuladas.
@@ -38,7 +39,7 @@ En la versión 4.1 con **Opción A**, Dumbo domina el ciclo de vida perfecto de 
 
 ---
 
-## 3. Parámetros Nativos de Fábrica (Micro MES v4.1 - Opción A)
+## 3. Parámetros Nativos de Fábrica (Micro MES v4.1)
 
 ### A. Gestión de Posición
 * **Contratos:** 1 contrato (`Contracts = 1`). Monocontrato puro.
@@ -62,7 +63,7 @@ En la versión 4.1 con **Opción A**, Dumbo domina el ciclo de vida perfecto de 
 * **TP Limit Tickets 2 y 3:** +$30.00 USD (24 ticks).
 * **TP Limit Tickets 4+:** +$20.00 USD (16 ticks).
 * **Barras de Descanso entre Relevos:** 3 barras (`RelayCooldownBars = 3`).
-* **Paciencia en Relevos:** **Opción A (Durante toda la ola)** mientras el precio esté por fuera de la Banda Gatillo.
+* **Comportamiento Relevo:** Estricto en barra 3 (rechazo inmediato si no cumple para proteger botín).
 * **Distancia Mínima Relevos T2/T3:** $\ge 30$ ticks desde Banda Gatillo.
 * **Distancia Mínima Relevos T4+ (El Peaje Caro):** $\ge 35$ ticks desde Banda Gatillo.
 
