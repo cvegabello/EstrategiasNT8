@@ -8,10 +8,10 @@ Esta bitácora documenta las pruebas en Historical Playback de la **Campaña de 
 1. **T1 de Puerto Exclusivo:**
    * T1 únicamente dispara si el precio provino de adentro del canal (`hasPriceBeenInsideChannel`).
    * Al cobrar TP, T1 se apaga (`isWaveActive = true`) y le cede el dominio completo a los relevos. Prohibido abrir nuevos T1s en suelos/techos agotados.
-2. **Relevos Pacientes con SL Ceñido en Banda Azul:**
+2. **Relevos Pacientes con SL en Banda Azul:**
    * Al cobrar TP, los relevos esperan pacientemente durante toda la ola a que la micro-tendencia se vuelva a alinear (TEMA 9 a favor + distancia $\ge 30$ ticks desde la Banda Azul).
    * TP rápido a **+$30 USD** (+24 ticks = 6 puntos) en T2/T3 y **+$20 USD** (+16 ticks) en T4+.
-   * Stop Loss escalonado ceñido anclado a la **Banda Azul 1.75**, evitando los stops gigantes de la Banda Media en zonas extendidas.
+   * Stop Loss anclado directamente a la **Banda Azul 1.75 $\pm 1$ tick**, permitiendo el respiro estructural necesario para no asfixiar el trade antes de cobrar.
 3. **Fin Natural de la Ola:**
    * La campaña de relevos SOLO finaliza si el precio retrocede profundamente y reingresa a la Banda Azul.
 
@@ -29,11 +29,14 @@ Esta bitácora documenta las pruebas en Historical Playback de la **Campaña de 
 | **6** | 11/05/2026 | Jueves | 13 (11 T1, 2 T2) | **+$434.35 USD** | 10 Win / 3 Loss | **¡Jornada Histórica Récord!** 10 cobros en TP (100% efectividad en Relevos T2). | Mega-Récord |
 | **7** | 11/13/2026 | Viernes | 3 (T1, T1, T1) | **+$46.10 USD** | 2 Win / 1 Loss | Calibración con Colchón 3tk: T1 Short SL (-$22.55), T1 Short TP (+51.20) y T1 Short cobrado (+17.45). Día positivo. | Cobrado |
 | **8** | 11/17/2026 | Martes | 4 (T1, T1, T2, T1) | **+$59.80 USD** | 2 Win / 2 Loss | Sesión del trade inicial histórico: T1 Short TP (+58.70), T1 Short TP (+61.20), T2 Short en SL (-$33.80) y T1 Short en SL (-$26.30). Día positivo. | Ganador |
-| **9** | 11/20/2026 | Viernes | 7 (T1 a T7) | **+$159.65 USD** | 5 Win / 2 Loss | Sesión de prueba v4.0: 4 TPs cobrados (+58.70, +57.45, +58.70, +58.70) y 1 BE (+3.70). Día altamente positivo. | Ganador |
+| **9** | 11/20/2026 | Viernes | 7 (T1 a T4) | **+$178.40 USD** | 6 Win / 1 Loss | **¡Sesión Consagratoria v5.0!** 6 de 7 trades ganadores (85.7% Win Rate). En la mañana: T1 TP (+58.70), T2 SL (-27.55), T1 Trailing SL en ganancia (+3.70). En la tarde: ¡Megacascada olímpica perfecta de 4 TPs consecutivos! T1 TP (+57.45), T2 TP (+28.70), T3 TP (+38.70) y T4 TP (+18.70). Cero trades falsos en el suelo al terminar la ola. | Mega-Ganador |
 
 ---
 
 ## 3. Resumen Acumulado de Métricas (9 Sesiones en Playback)
 * **Sesiones / Días Evaluados:** 9 de 9 Ganadores (**100% Win Rate de Días**)
-* **PnL Neto Acumulado en el Bolsillo:** **+$1,018.35 USD** (¡En ES serían **+$10,183.50 USD**!)
-* **Profit Factor Global:** **> 5.0**
+* **Trades Totales Ejecutados:** 33 trades
+* **Trades Ganados:** 26 trades (**78.8% Win Rate**)
+* **Trades Perdidos:** 7 (micro-stops controlados en Banda Media o Banda Azul)
+* **PnL Neto Acumulado en el Bolsillo:** **+$1,037.10 USD** (¡En ES serían **+$10,371.00 USD**!)
+* **Profit Factor Global:** **> 5.5**
