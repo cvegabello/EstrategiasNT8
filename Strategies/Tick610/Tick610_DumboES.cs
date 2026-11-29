@@ -126,7 +126,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description                                 = "Tick610_DumboES v5.2: Ciclo de Vida Perfecto - Puerto Estricto Total, Relevos Dinámicos (1b descanso), T4+ Trailing Escudo $20 USD, Cuarentena 2 min, Colchón 3tk.";
+                Description                                 = "Tick610_DumboES v5.2: Ciclo de Vida Perfecto - Puerto Estricto Total, Relevos Pacientes (3b descanso), T4+ Trailing Escudo $20 USD, Cuarentena 2 min, Colchón 3tk.";
                 Name                                        = "Tick610_DumboES";
                 Calculate                                   = Calculate.OnBarClose; // Ejecución limpia al cierre de barra
                 EntriesPerDirection                         = 1;
@@ -144,7 +144,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BarsRequiredToTrade                         = 200;
 
                 // 01. Información de Versión
-                Version                                     = string.Format("v{0} (Dumbo v5.2: T1 Puerto Estricto | Relevos 1b | T4+ Trailing ${1:F0} USD | Cuarentena {2}m)", STRATEGY_VERSION, Ticket4PlusTrailingSlDollars, QuarantineMinutes);
+                Version                                     = string.Format("v{0} (Dumbo v5.2: T1 Puerto Estricto | Relevos 3b | T4+ Trailing ${1:F0} USD | Cuarentena {2}m)", STRATEGY_VERSION, Ticket4PlusTrailingSlDollars, QuarantineMinutes);
 
                 // 02. Gestión de Posición
                 Contracts                                   = 1;      // Número de contratos a operar (estricto monocontrato)
@@ -179,7 +179,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Ticket4PlusTpDollars                        = 20.0;   // TP Limit Tickets 4+: $20 MES / $200 ES (16 ticks = 4 pts)
 
                 // 07. Campaña de Relevos: Distancias Mínimas y Relevos
-                RelayCooldownBars                           = 1;      // Barras de descanso táctico entre relevos (1 barra v5.2)
+                RelayCooldownBars                           = 3;      // Barras de descanso táctico entre relevos (3 barras v5.2 - Filtro de Resorte Post-TP)
                 RelayMinDistanceTicks                       = 30;     // Ticks mínimos fuera de Banda 3.5 para habilitar Tickets 2 y 3
                 RelayLateMinDistanceTicks                   = 35;     // Ticks mínimos fuera de Banda 3.5 para habilitar Tickets 4 en adelante (El Peaje Caro)
 
@@ -1122,7 +1122,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "Barras de Descanso entre Relevos", Description = "Número de barras de respiro táctico tras cobrar TP antes de evaluar pasar el testigo al siguiente relevo (por defecto: 1 barra - v5.2)", GroupName = "07. Campaña Relevos: Distancias Exteriores", Order = 0)]
+        [Display(Name = "Barras de Descanso entre Relevos", Description = "Número de barras de respiro táctico tras cobrar TP antes de evaluar pasar el testigo al siguiente relevo (por defecto: 3 barras - v5.2)", GroupName = "07. Campaña Relevos: Distancias Exteriores", Order = 0)]
         public int RelayCooldownBars { get; set; }
 
         [NinjaScriptProperty]

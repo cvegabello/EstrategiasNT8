@@ -1,13 +1,13 @@
-# Ficha Técnica - Equipo Dumbo v5.2 (Micro MES & ES - "Puerto Estricto y Relevos Ágiles")
+# Ficha Técnica - Equipo Dumbo v5.2 (Micro MES & ES - "Puerto Estricto y Relevos Pacientes")
 
-Esta versión consolida los aprendizajes de las sesiones de alta volatilidad y cascadas profundas (19 de Noviembre), introduciendo el **Puerto Estricto Total**, **Relevos Ágiles con 1 barra de descanso**, **Trailing Escudo a $20 USD** y **Cuarentena de Saciedad activa de 2 minutos**.
+Esta versión consolida los aprendizajes de las sesiones de alta volatilidad y cascadas profundas (19 de Noviembre), introduciendo el **Puerto Estricto Total**, **Relevos Pacientes (3 barras de descanso táctico - Filtro de Resorte)**, **Trailing Escudo a $20 USD** y **Cuarentena de Saciedad activa de 2 minutos**.
 
 ---
 
 ## 1. Novedades y Ajustes Clave v5.2
 
 ### A. Regla de Puerto Estricto Total (Barra 100% Sumergida):
-* **Problema anterior:** Con que una mechita de la vela tocara o penetrara por 1 tick la Banda Azul exterior, se consideraba que el precio había "entrado al canal", permitiendo disparos de T1 en fondos agotados al salir de la cuarentena.
+* **Problema resuelto:** Con que una mechita de la vela tocara o penetrara por 1 tick la Banda Azul exterior, se consideraba que el precio había "entrado al canal", permitiendo disparos de T1 en fondos agotados al salir de la cuarentena.
 * **Solución v5.2:** La barra completa debe estar **100% adentro del canal**:
   $$\text{High}[0] \le \text{triggerUpper} \quad \text{y} \quad \text{Low}[0] \ge \text{triggerLower}$$
   Si la vela tiene mechas que sobresalen de las bandas, **NO cuenta**. El precio debe entrar por completo al muelle.
@@ -18,9 +18,9 @@ Esta versión consolida los aprendizajes de las sesiones de alta volatilidad y c
   * Los contadores de velas flotando se resetean a `0`.
   * Nada de lo que ocurra durante la cuarentena puede armar la pistola. Al terminar el tiempo, el precio debe ingresar físicamente de cero al canal.
 
-### C. Relevos Ágiles (Descanso = 1 barra):
-* Se reduce `RelayCooldownBars` de 3 barras a **1 barra**.
-* No tiene sentido esperar 3 barras artificiales si el algoritmo ya evalúa pacientemente que la micro-tendencia TEMA 9 y la distancia exterior sigan a favor.
+### C. Relevos Pacientes con Filtro de Resorte Post-TP (Descanso = 3 barras):
+* **Hallazgo empírico comprobado:** Con 1 barra de descanso, tras cobrar TP el bot disparaba en la punta del agotamiento/resorte, comiéndose un SL de -$35.05 USD a las 10:25 AM. Con **3 barras de descanso**, el bot deja que el resorte salte, la micro-tendencia se dobla y **evita la entrada falsa**, mejorando el Win Rate y reduciendo comisiones.
+* **Estándar Oficial:** `RelayCooldownBars = 3`.
 
 ### D. Trailing Escudo T4+ a $20 USD:
 * Se calibra `Ticket4PlusTrailingSlDollars` a **$20.0 USD** (16 ticks = 4.0 puntos en MES / auto-escala a $200 en ES).
@@ -32,7 +32,7 @@ Esta versión consolida los aprendizajes de las sesiones de alta volatilidad y c
 
 * **Versión:** `v5.2`
 * **Grupo "07. Campaña Relevos: Distancias Exteriores":**
-  * `Barras de Descanso entre Relevos`: **1 barra**
+  * `Barras de Descanso entre Relevos`: **3 barras** (Filtro de Resorte Post-TP)
 * **Grupo "08. Opción B: Salto Escalonado de Stop Loss":**
   * `T4+ Trailing SL Escudo ($ USD)`: **20.0**
 * **Grupo "09. Gestión de Seguridad y Cuarentena":**
