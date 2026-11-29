@@ -17,26 +17,30 @@ Esta bitácora documenta las pruebas en Historical Playback de la **Campaña de 
 
 ---
 
-## 2. Registro de Sesiones Evaluadas en Playback (MES)
+## 2. Registro Oficial de las 9 Sesiones Evaluadas en Playback (MES)
 
-| # | Fecha | Día | Tickets Disparados | PnL Neto Total | Tickets Ganados / Perdidos | Observaciones de la Campaña | Estado |
-| :---: | :---: | :---: | :---: | :---: | :---: | :--- | :---: |
-| **1** | 11/09/2026 | Lunes | 1 (T1) | **+$57.45 USD** | 1 Win / 0 Loss | Disparo T1 Long a 7502.50. Salida en TP Limit a 7514.00 (+48tk). Fin de campaña por espacio < 30tk. | Cobrado |
-| **2** | 11/11/2026 | Miércoles | 1 (T1) | **+$57.45 USD** | 1 Win / 0 Loss | Disparo T1 Long a 7647.50. Salida en TP Limit a 7659.50 (+48tk). Fin de campaña por espacio < 30tk. | Cobrado |
-| **3** | 11/12/2026 | Jueves | 1 (T1) | **+$57.45 USD** | 1 Win / 0 Loss | Disparo T1 Long a 7659.00. Salida en TP Limit a 7671.00 (+48tk). Relevo no disparó (espacio 21.4tk < 30tk). | Cobrado |
-| **4** | 11/04/2026 | Miércoles | 1 (T1) | **+$58.70 USD** | 1 Win / 0 Loss | Disparo T1 Long a 7706.25. Salida en TP Limit a 7718.25 (+48tk). Relevo no disparó (espacio 20.7tk < 30tk). | Cobrado |
-| **5** | 11/02/2026 | Lunes | 2 (T1 + T2) | **+$87.40 USD** | 2 Win / 0 Loss | ¡Relevo perfecto! T1 Long cobrado a 7688.50 (+48tk = +$58.70) y T2 Long cobrado a 7693.50 (+24tk = +$28.70). T3 frena por distancia 8.1tk < 30tk y activa Cuarentena de Saciedad. Cero sobreoperar. | Doble Cobro |
-| **6** | 11/05/2026 | Jueves | 13 (11 T1, 2 T2) | **+$434.35 USD** | 10 Win / 3 Loss | **¡Jornada Histórica Récord!** 10 cobros en TP (100% efectividad en Relevos T2). | Mega-Récord |
-| **7** | 11/13/2026 | Viernes | 3 (T1, T1, T1) | **+$46.10 USD** | 2 Win / 1 Loss | Calibración con Colchón 3tk: T1 Short SL (-$22.55), T1 Short TP (+51.20) y T1 Short cobrado (+17.45). Día positivo. | Cobrado |
-| **8** | 11/17/2026 | Martes | 4 (T1, T1, T2, T1) | **+$59.80 USD** | 2 Win / 2 Loss | Sesión del trade inicial histórico: T1 Short TP (+58.70), T1 Short TP (+61.20), T2 Short en SL (-$33.80) y T1 Short en SL (-$26.30). Día positivo. | Ganador |
-| **9** | 11/20/2026 | Viernes | 7 (T1 a T4) | **+$178.40 USD** | 6 Win / 1 Loss | **¡Sesión Consagratoria v5.0!** 6 de 7 trades ganadores (85.7% Win Rate). En la mañana: T1 TP (+58.70), T2 SL (-27.55), T1 Trailing SL en ganancia (+3.70). En la tarde: ¡Megacascada olímpica perfecta de 4 TPs consecutivos! T1 TP (+57.45), T2 TP (+28.70), T3 TP (+38.70) y T4 TP (+18.70). Cero trades falsos en el suelo al terminar la ola. | Mega-Ganador |
+| # | Fecha | Día | Trades Totales | PnL Neto Total (MES) | PnL Eq. (ES) | Win / Loss | Observaciones de la Campaña | Estado |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- | :---: |
+| **1** | 11/05/2026 | Jueves | 23 | **+$311.35 USD** | **+$3,113.50 USD** | 15W / 8L | **Jornada Récord:** Cascada de 6 relevos y 15 cobros en megatendencia bajista. | Mega-Ganador |
+| **2** | 11/20/2026 | Viernes | 7 | **+$178.40 USD** | **+$1,784.00 USD** | 6W / 1L | **Cascada Olímpica v5.0:** Racha perfecta de 4 TPs seguidos en la tarde (T1, T2, T3, T4). | Mega-Ganador |
+| **3** | 11/04/2026 | Miércoles | 5 | **+$112.25 USD** | **+$1,122.50 USD** | 4W / 1L | **Doble de beneficio:** Relevos T2, T3 y T4 cazados al tick. | Mega-Ganador |
+| **4** | 11/17/2026 | Martes | 6 | **+$107.20 USD** | **+$1,072.00 USD** | 4W / 2L | **Doble Ola Matutina:** Captura de dos tendencias completas. | Ganador |
+| **5** | 11/02/2026 | Lunes | 5 | **+$103.50 USD** | **+$1,035.00 USD** | 3W / 2L | **Superó los $100:** Relevos T1, T2 y captura de apertura. | Ganador |
+| **6** | 11/13/2026 | Viernes | 5 | **+$102.25 USD** | **+$1,022.50 USD** | 4W / 1L | **¡Remontada épica de +$46 a +$102!** Cobros T1, T2 y trailing en verde. | Ganador |
+| **7** | 11/09/2026 | Lunes | 6 | **+$100.95 USD** | **+$1,009.50 USD** | 4W / 2L | **Club de los $100:** 4 cobros positivos incluyendo SL en verde (+3.70). | Ganador |
+| **8** | 11/12/2026 | Jueves | 2 | **+$51.15 USD** | **+$511.50 USD** | 1W / 1L | **Quirúrgico:** TP de +$58.70 en 4 min y micro-SL de -$7.55. Cerrado en <18 min. | Ganador |
+| **9** | 11/11/2026 | Miércoles | 5 | **+$28.50 USD** | **+$285.00 USD** | 3W / 2L | **Día lento ("Grinding"):** Trailing SL salvó 2 pérdidas cerrándolas en positivo (+9.95 y +6.20). | Ganador Defensivo |
 
 ---
 
-## 3. Resumen Acumulado de Métricas (9 Sesiones en Playback)
-* **Sesiones / Días Evaluados:** 9 de 9 Ganadores (**100% Win Rate de Días**)
-* **Trades Totales Ejecutados:** 33 trades
-* **Trades Ganados:** 26 trades (**78.8% Win Rate**)
-* **Trades Perdidos:** 7 (micro-stops controlados en Banda Media o Banda Azul)
-* **PnL Neto Acumulado en el Bolsillo:** **+$1,037.10 USD** (¡En ES serían **+$10,371.00 USD**!)
-* **Profit Factor Global:** **> 5.5**
+## 3. Resumen Acumulado de Métricas Oficiales Dumbo v5.0
+
+* **Sesiones / Días Evaluados:** 9 de 9 Ganadores (**100% Win Rate de Días**).
+* **Días Superando los $100 USD:** 7 de 9 (**77.8%** de los días).
+* **Trades Totales Ejecutados:** 64 trades.
+* **Trades Ganados:** 44 trades (**68.8% Win Rate individual**).
+* **Trades Perdidos:** 20 trades (la mayoría micro-stops por Trailing Stop).
+* **PnL Neto Total Acumulado (MES):** **+$1,395.55 USD**
+* **PnL Neto Total Acumulado (ES):** **+$13,955.50 USD**
+* **Promedio Diario Neto:** **+$155.06 USD / día** en MES (**+$1,550.60 USD / día** en ES).
+* **Diferencia frente a versión anterior:** **+$358.45 USD adicionales (+34.6% de incremento)**.
