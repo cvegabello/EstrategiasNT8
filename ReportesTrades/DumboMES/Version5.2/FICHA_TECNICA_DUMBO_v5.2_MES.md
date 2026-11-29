@@ -6,11 +6,11 @@ Esta versión consolida los aprendizajes de las sesiones de alta volatilidad y c
 
 ## 1. Novedades y Ajustes Clave v5.2
 
-### A. Regla de Puerto Estricto Total (Barra 100% Sumergida):
-* **Problema resuelto:** Con que una mechita de la vela tocara o penetrara por 1 tick la Banda Azul exterior, se consideraba que el precio había "entrado al canal", permitiendo disparos de T1 en fondos agotados al salir de la cuarentena.
-* **Solución v5.2:** La barra completa debe estar **100% adentro del canal**:
-  $$\text{High}[0] \le \text{triggerUpper} \quad \text{y} \quad \text{Low}[0] \ge \text{triggerLower}$$
-  Si la vela tiene mechas que sobresalen de las bandas, **NO cuenta**. El precio debe entrar por completo al muelle.
+### A. Regla de Puerto Flexible (Mínimo 50% de la Vela Adentro del Canal):
+* **Problema resuelto:** Con que una mechita de la vela tocara o penetrara por 1 tick la Banda Azul exterior, se consideraba que el precio había "entrado al canal", permitiendo disparos de T1 en fondos agotados al salir de la cuarentena. Pero exigir el 100% de la barra sumergida podía resultar excesivamente rígido ante mechas menores.
+* **Solución v5.2:** La vela debe tener **al menos el 50% de su rango sumergido adentro de la Banda Azul**:
+  $$\text{Porcentaje Adentro} = \frac{\text{Rango dentro del canal}}{\text{High}[0] - \text{Low}[0]} \ge 50\%$$
+* Configurable en propiedades mediante `MinBarPctInsideChannel` (por defecto: 50.0%). Elimina los toques de mecha (<20%) pero admite barras que penetran con solidez el muelle.
 
 ### B. Blindaje de Cuarentena (2 minutos):
 * Durante los 2 minutos de cuarentena tras una campaña o Stop Loss:

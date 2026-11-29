@@ -158,6 +158,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BandaGatillo                                = BandaGatilloEnum.BandaAzul175; // v4.0: Banda Azul 1.75 por defecto (despegue temprano)
                 FloatingBarsRequired                        = 3;      // Mínimo de velas consecutivas despegadas fuera de Banda Gatillo
                 StrictFloatingLowHigh                       = true;   // true: Low > UpperGatillo (Long) / High < LowerGatillo (Short). false: Close fuera.
+                MinBarPctInsideChannel                      = 50.0;   // v5.2: Exige que al menos el 50% de la barra esté sumergida adentro de la Banda Azul
                 MinSeparationFromBand35Ticks                = 12;     // Regla Estructural: Exige estar al menos 12 ticks por fuera de la Banda Gatillo para Ticket 1
                 CooldownBarsAfterExit                       = 3;      // Barras de enfriamiento tras salir de un trade
                 RequireTemaSlope                            = true;   // true: Exige pendiente estricta de TEMA 9 a favor
@@ -851,8 +852,14 @@ namespace NinjaTrader.NinjaScript.Strategies
             else
                 floatingBarsShortCount = 0;
 
-            // v5.2: Monitoreo estricto de presencia 100% adentro del canal (barra completa sumergida entre bandas)
-            if (High[0] <= triggerUpper && Low[0] >= triggerLower)
+            // v5.2: Monitoreo de presencia en puerto (exige que al menos el MinBarPctInsideChannel % de la barra esté adentro del canal)
+            double barRange = High[0] - Low[0];
+            double insideTop = Math.Min(High[0], triggerUpper);
+            double insideBottom = Math.Max(Low[0], triggerLower);
+            double insideRange = Math.Max(0.0, insideTop - insideBottom);
+            double pctInside = (barRange > 0) ? (insideRange / barRange) : 1.0;
+
+            if (pctInside >= (MinBarPctInsideChannel / 100.0))
             {
                 hasPriceBeenInsideChannel = true;
             }
@@ -1050,6 +1057,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Separación Estricta (Low/High)", Description = "true: Toda la vela flota afuera. false: Solo el Close fuera.", GroupName = "04. Parámetros Gatillo Dumbo (T1)", Order = 2)]
         public bool StrictFloatingLowHigh { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(10.0, 100.0)]
+        [Display(Name = "% Mínimo Vela Adentro Canal (T1)", Description = "Porcentaje mínimo del rango de la vela que debe estar sumergido adentro de la Banda Gatillo para validar regreso a puerto (por defecto: 50%)", GroupName = "04. Parámetros Gatillo Dumbo (T1)", Order = 3)]
+        public double MinBarPctInsideChannel { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 50)]
