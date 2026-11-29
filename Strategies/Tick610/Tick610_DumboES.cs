@@ -465,28 +465,19 @@ namespace NinjaTrader.NinjaScript.Strategies
             double effectiveTargetDollars = GetEffectiveDollars(targetDollars);
             double tpTicks = Math.Round(effectiveTargetDollars / (Contracts * Instrument.MasterInstrument.PointValue * TickSize));
 
-            // DETERMINAR STOP LOSS ESCALONADO (OPCIÓN B PARA T2/T3 Y CEÑIDO FIJO PARA T4+)
+            // DETERMINAR STOP LOSS PARA RELEVOS (v5.0: T2/T3 en Línea Azul para respirar | T4+ Ceñido de Blindaje)
             string stagedDetail = "";
             if (ticketNumber >= 4)
             {
-                // Ticket 4 en adelante (Opción A): SL ceñido por delante de Banda 3.5 para blindar los $100 USD acumulados en T1+T2+T3
+                // Ticket 4 en adelante: SL ceñido por delante de Banda Gatillo para blindar las ganancias acumuladas
                 stagedBufferUsedTicks = Ticket4PlusSlAdvanceTicks;
-                stagedDetail = string.Format("+{0}tk ceñido adelante de Banda 3.5 (Blindaje T{1}+)", stagedBufferUsedTicks, ticketNumber);
-            }
-            else if (currentDist >= StagedStage2DistanceTicks)
-            {
-                stagedBufferUsedTicks = StagedStage2SlAdvanceTicks; // +20 ticks adelante de Banda 3.5
-                stagedDetail = string.Format("+{0}tk adelante de Banda 3.5 (Estratósfera ≥ {1}tk)", stagedBufferUsedTicks, StagedStage2DistanceTicks);
-            }
-            else if (currentDist >= StagedStage1DistanceTicks)
-            {
-                stagedBufferUsedTicks = StagedStage1SlAdvanceTicks; // +12 ticks adelante de Banda 3.5
-                stagedDetail = string.Format("+{0}tk adelante de Banda 3.5 (Super-Estirado ≥ {1}tk)", stagedBufferUsedTicks, StagedStage1DistanceTicks);
+                stagedDetail = string.Format("+{0}tk ceñido adelante de {1} (Blindaje T{2}+)", stagedBufferUsedTicks, GetTriggerBandName(), ticketNumber);
             }
             else
             {
-                stagedBufferUsedTicks = 0; // En Banda 3.5 con colchón de 1 tick
-                stagedDetail = "En Banda 3.5 (-1tk colchón)";
+                // Tickets 2 y 3: SL anclado directamente en la Línea Azul (Banda Gatillo) con 1 tick de respiro (Sin asfixia)
+                stagedBufferUsedTicks = 0;
+                stagedDetail = string.Format("En {0} (Respiro Estructural)", GetTriggerBandName());
             }
 
             double triggerUpper = GetTriggerBandUpper(0);
@@ -701,11 +692,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
                 else
                 {
-                    // Tickets 2 y 3: acompaña con Banda Gatillo + buffer escalonado Opción B
-                    candidateSl = (stagedBufferUsedTicks > 0)
-                        ? (GetTriggerBandUpper(0) + (stagedBufferUsedTicks * TickSize))
-                        : (GetTriggerBandUpper(0) - (1 * TickSize));
-                    candidateSl = Instrument.MasterInstrument.RoundToTickSize(candidateSl);
+                    // Tickets 2 y 3 (v5.0): acompaña directamente en la Banda Gatillo con 1 tick de respiro (Sin asfixia)
+                    candidateSl = Instrument.MasterInstrument.RoundToTickSize(GetTriggerBandUpper(0) - (1 * TickSize));
                 }
 
                 if (candidateSl > currentSlPriceGlobal)
@@ -740,11 +728,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
                 else
                 {
-                    // Tickets 2 y 3: acompaña con Banda Gatillo + buffer escalonado Opción B
-                    candidateSl = (stagedBufferUsedTicks > 0)
-                        ? (GetTriggerBandLower(0) - (stagedBufferUsedTicks * TickSize))
-                        : (GetTriggerBandLower(0) + (1 * TickSize));
-                    candidateSl = Instrument.MasterInstrument.RoundToTickSize(candidateSl);
+                    // Tickets 2 y 3 (v5.0): acompaña directamente en la Banda Gatillo con 1 tick de respiro (Sin asfixia)
+                    candidateSl = Instrument.MasterInstrument.RoundToTickSize(GetTriggerBandLower(0) + (1 * TickSize));
                 }
 
                 if (candidateSl < currentSlPriceGlobal)

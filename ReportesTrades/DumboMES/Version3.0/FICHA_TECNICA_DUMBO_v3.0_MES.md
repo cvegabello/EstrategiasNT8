@@ -3,7 +3,7 @@
 ![Equipo Dumbo - Relevo en Equipo](EquipoDumboRelevos.jpg)
 
 ## 1. Identidad de la Versión
-* **Nombre de la Estrategia:** `Tick610_DumboES` (v5.0 MES / ES - "Ciclo de Vida Perfecto: T1 de Puerto & Relevos Pacientes")
+* **Nombre de la Estrategia:** `Tick610_DumboES` (v5.0 MES / ES - "Ciclo de Vida Perfecto: T1 de Puerto & Relevos Pacientes con SL en Línea Azul")
 * **Archivo Fuente:** `\Custom\Strategies\Tick610\Tick610_DumboES.cs`
 * **Instrumento Primario:** Micro E-mini S&P 500 (`MES`)
 * **Instrumento Secundario (Auto-Escalable):** E-mini S&P 500 (`ES`)
@@ -19,21 +19,20 @@ En la versión 5.0 se erradica para siempre la confusión entre un despegue inic
 
 1. **Ticket 1 (El Explorador de Salida de Puerto):**
    * **Boleto de Puerto Obligatorio (`hasPriceBeenInsideChannel`):** T1 **SOLO puede nacer si el precio estuvo previamente adentro del canal** (entre la Banda Azul Superior e Inferior).
-   * **Bloqueo durante la Ola (`isWaveActive`):** En cuanto T1 cobra su TP, **T1 se apaga**. Queda prohibido abrir nuevos T1s por fuera en suelos o techos agotados.
+   * **Bloqueo Total Durante la Ola (`isWaveActive = true`):** En cuanto T1 cobra su TP, **T1 se apaga**. Queda prohibido abrir nuevos T1s por fuera en suelos o techos agotados.
    * **Stop Loss Vivo en Banda Media:** Anclado a la Banda Media viva (52 EMA) $\pm$ **3 ticks de colchón** (`SlBufferTicks = 3`).
    * Cobra con **TP Limit a +$60.00 USD** ($600 ES = 48 ticks).
 
-2. **Tickets 2 y 3 (Los Relevos Quirúrgicos con Paciencia Activa):**
+2. **Tickets 2 y 3 (Los Relevos Quirúrgicos con SL en Línea Azul):**
    * **Paciencia durante toda la Ola:** Al cobrar el TP de T1 (o T2), el bot da sus 3 barras de descanso táctico. Si en ese momento hay un retroceso transitorio (velas en contra que doblan la TEMA 9), **el bot NO aborta la campaña**: se mantiene en acecho paciente durante toda la ola.
    * **Gatillo de Inercia:** En el instante en que la micro-tendencia vuelve a acelerar a favor (**TEMA 9 a favor + distancia $\ge 30$ ticks desde la Banda Azul**): **¡Pasa el testigo como T2/T3!**
    * **TP Rápido:** Cosecha rápida de **+$30.00 USD** (+24 ticks = 6 puntos).
-   * **Stop Loss Escalonado Ceñido (Opción B en Banda Azul):**
-     * Distancia 30 a 34tk: SL en Banda Azul $\pm$ 1tk.
-     * Distancia $\ge 35$tk: SL a +12 ticks adelante de Banda Azul.
-     * Distancia $\ge 40$tk: SL a +20 ticks adelante de Banda Azul.
+   * **Stop Loss con Respiro Estructural en Línea Azul (Sin Asfixia):**
+     * El Stop Loss de T2 y T3 vive **directamente en la Banda Azul 1.75 $\pm$ 1 tick de respiro**.
+     * Ya no se adelanta artificialmente a +12tk o +20tk, permitiendo que las micro-fluctuaciones de la tendencia respiren libremente sin asfixiar el trade antes de cobrar los $30 USD.
 
 3. **Ticket 4 en adelante (El Gotero Blindado):**
-   * Exige peaje de $\ge 35$ ticks. TP de **+$20.00 USD** con SL ceñido a **+12 ticks adelante de la Banda Azul**.
+   * Exige peaje de $\ge 35$ ticks. TP de **+$20.00 USD** con SL ceñido a **+12 ticks adelante de la Banda Azul** para blindar las ganancias acumuladas.
 
 4. **Fin Natural de la Ola:**
    * La carrera de relevos **SOLO termina si el precio retrocede profundamente y reingresa al interior de la Banda Azul**.
@@ -70,7 +69,7 @@ En la versión 5.0 se erradica para siempre la confusión entre un despegue inic
 
 ### D. Stop Loss Dinámico y Protección v5.0
 * **SL Dinámico Ticket 1:** 3 ticks detrás de la Banda Media viva (`keltnerBig.Midline[0]`).
-* **SL Relevos (T2/T3):** Banda Azul (en banda $\pm 1$tk, +12tk a $\ge 35$tk, +20tk a $\ge 40$tk).
-* **SL Ticket 4+ (T4+):** +12 ticks ceñido por delante de Banda Azul.
+* **SL Relevos (T2/T3):** En la Banda Azul 1.75 $\pm 1$ tick (Respiro Estructural Completo).
+* **SL Ticket 4+ (T4+):** +12 ticks ceñido por delante de Banda Azul (Blindaje).
 * **Stop Catastrófico Máximo:** 80 ticks (20 puntos = $100 USD MES / $1000 ES).
 * **Cuarentena de Saciedad:** 0 minutos por defecto (`QuarantineMinutes = 0`).
