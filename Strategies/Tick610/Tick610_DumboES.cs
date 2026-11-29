@@ -52,7 +52,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     public class Tick610_DumboES : Strategy
     {
         #region Constantes Centralizadas
-        private const string STRATEGY_VERSION = "5.0";
+        private const string STRATEGY_VERSION = "5.1";
         #endregion
 
         #region Enumeraciones
@@ -126,7 +126,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description                                 = "Tick610_DumboES v5.0: Ciclo de Vida Perfecto - T1 de Puerto ($60), Relevos Pacientes toda la ola ($30/$20 con SL ceñido en Banda Azul), Colchón 3tk.";
+                Description                                 = "Tick610_DumboES v5.1: Ciclo de Vida Perfecto - T1 de Puerto ($60), Relevos Pacientes ($30), T4+ Trailing Escudo $10 USD ($20 TP), Colchón 3tk.";
                 Name                                        = "Tick610_DumboES";
                 Calculate                                   = Calculate.OnBarClose; // Ejecución limpia al cierre de barra
                 EntriesPerDirection                         = 1;
@@ -144,7 +144,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BarsRequiredToTrade                         = 200;
 
                 // 01. Información de Versión
-                Version                                     = string.Format("v{0} (Dumbo v5.0: T1 Puerto | Relevos Pacientes Toda la Ola | Colchón {1}tk)", STRATEGY_VERSION, SlBufferTicks);
+                Version                                     = string.Format("v{0} (Dumbo v5.1: T1 Puerto | Relevos Pacientes | T4+ Trailing ${1:F0} USD)", STRATEGY_VERSION, Ticket4PlusTrailingSlDollars);
 
                 // 02. Gestión de Posición
                 Contracts                                   = 1;      // Número de contratos a operar (estricto monocontrato)
@@ -189,6 +189,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 StagedStage2DistanceTicks                   = 40;     // Umbral de distancia para Stage 2 (≥ 40 ticks)
                 StagedStage2SlAdvanceTicks                  = 20;     // Avance del SL por delante de Banda 3.5 en Stage 2 (20 ticks)
                 Ticket4PlusSlAdvanceTicks                   = 12;     // Avance ceñido de SL por delante de Banda 3.5 en Tickets 4+ (12 ticks = blindaje de ganancias)
+                Ticket4PlusTrailingSlDollars                = 10.0;   // v5.1: Trailing Stop Escudo para Relevos T4+ ($10 USD en MES = 8 ticks / $100 en ES)
                 SlBufferTicks                               = 3;      // Colchón de respiro detrás de la Banda Media en Ticket 1 (3 ticks - v4.0 Default)
 
                 // 09. Gestión de Seguridad y Cuarentena
@@ -465,18 +466,19 @@ namespace NinjaTrader.NinjaScript.Strategies
             double effectiveTargetDollars = GetEffectiveDollars(targetDollars);
             double tpTicks = Math.Round(effectiveTargetDollars / (Contracts * Instrument.MasterInstrument.PointValue * TickSize));
 
-            // DETERMINAR STOP LOSS PARA RELEVOS (v5.0: T2/T3 en Línea Azul para respirar | T4+ Ceñido de Blindaje)
+            // DETERMINAR STOP LOSS PARA RELEVOS (v5.1: T2/T3 en Línea Azul para respirar | T4+ Trailing Escudo Configurable $10)
             string stagedDetail = "";
+            int slTicksT4 = 0;
             if (ticketNumber >= 4)
             {
-                // Ticket 4 en adelante: SL ceñido por delante de Banda Gatillo para blindar las ganancias acumuladas
-                stagedBufferUsedTicks = Ticket4PlusSlAdvanceTicks;
-                stagedDetail = string.Format("+{0}tk ceñido adelante de {1} (Blindaje T{2}+)", stagedBufferUsedTicks, GetTriggerBandName(), ticketNumber);
+                // Ticket 4 en adelante (v5.1): Trailing Escudo a distancia fija en dólares (por defecto $10 USD en MES = 8 ticks / 2 puntos)
+                double effectiveSlDollars = GetEffectiveDollars(Ticket4PlusTrailingSlDollars);
+                slTicksT4 = (int)Math.Round(effectiveSlDollars / (Contracts * Instrument.MasterInstrument.PointValue * TickSize));
+                stagedDetail = string.Format("Trailing Escudo -${0:F0} USD ({1}tk)", effectiveSlDollars, slTicksT4);
             }
             else
             {
                 // Tickets 2 y 3: SL anclado directamente en la Línea Azul (Banda Gatillo) con 1 tick de respiro (Sin asfixia)
-                stagedBufferUsedTicks = 0;
                 stagedDetail = string.Format("En {0} (Respiro Estructural)", GetTriggerBandName());
             }
 
@@ -486,10 +488,16 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (direction == MarketPosition.Long)
             {
                 currentTpPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(entryPriceGlobal + (tpTicks * TickSize));
-                currentSlPriceGlobal = (stagedBufferUsedTicks > 0)
-                    ? (triggerUpper + (stagedBufferUsedTicks * TickSize))
-                    : (triggerUpper - (1 * TickSize));
-                currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(currentSlPriceGlobal);
+                if (ticketNumber >= 4)
+                {
+                    // T4+: SL Inicial a slTicksT4 por debajo de la entrada (Trailing Escudo de $10 USD)
+                    currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(entryPriceGlobal - (slTicksT4 * TickSize));
+                }
+                else
+                {
+                    // T2 y T3: en Banda Gatillo Superior - 1 tick
+                    currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(triggerUpper - (1 * TickSize));
+                }
 
                 // Stop Catastrófico de Seguridad
                 currentSlPriceGlobal = Math.Max(currentSlPriceGlobal, entryPriceGlobal - (MaxCatastrophicStopTicks * TickSize));
@@ -509,10 +517,16 @@ namespace NinjaTrader.NinjaScript.Strategies
             else if (direction == MarketPosition.Short)
             {
                 currentTpPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(entryPriceGlobal - (tpTicks * TickSize));
-                currentSlPriceGlobal = (stagedBufferUsedTicks > 0)
-                    ? (triggerLower - (stagedBufferUsedTicks * TickSize))
-                    : (triggerLower + (1 * TickSize));
-                currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(currentSlPriceGlobal);
+                if (ticketNumber >= 4)
+                {
+                    // T4+: SL Inicial a slTicksT4 por encima de la entrada (Trailing Escudo de $10 USD)
+                    currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(entryPriceGlobal + (slTicksT4 * TickSize));
+                }
+                else
+                {
+                    // T2 y T3: en Banda Gatillo Inferior + 1 tick
+                    currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(triggerLower + (1 * TickSize));
+                }
 
                 // Stop Catastrófico de Seguridad
                 currentSlPriceGlobal = Math.Min(currentSlPriceGlobal, entryPriceGlobal + (MaxCatastrophicStopTicks * TickSize));
@@ -687,8 +701,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
                 else if (currentTicketNumber >= 4)
                 {
-                    // Tickets 4+: acompaña ceñido a Banda Gatillo + Ticket4PlusSlAdvanceTicks (Protección de Ganancias)
-                    candidateSl = Instrument.MasterInstrument.RoundToTickSize(GetTriggerBandUpper(0) + (Ticket4PlusSlAdvanceTicks * TickSize));
+                    // Tickets 4+ (v5.1): Trailing Escudo persiguiendo al máximo de la barra a distancia fija en dólares ($10 USD = 8 ticks)
+                    double effectiveSlDollars = GetEffectiveDollars(Ticket4PlusTrailingSlDollars);
+                    double slTicks = Math.Round(effectiveSlDollars / (Contracts * Instrument.MasterInstrument.PointValue * TickSize));
+                    candidateSl = Instrument.MasterInstrument.RoundToTickSize(High[0] - (slTicks * TickSize));
                 }
                 else
                 {
@@ -723,8 +739,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
                 else if (currentTicketNumber >= 4)
                 {
-                    // Tickets 4+: acompaña ceñido a Banda Gatillo - Ticket4PlusSlAdvanceTicks (Protección de Ganancias)
-                    candidateSl = Instrument.MasterInstrument.RoundToTickSize(GetTriggerBandLower(0) - (Ticket4PlusSlAdvanceTicks * TickSize));
+                    // Tickets 4+ (v5.1): Trailing Escudo persiguiendo al mínimo de la barra a distancia fija en dólares ($10 USD = 8 ticks)
+                    double effectiveSlDollars = GetEffectiveDollars(Ticket4PlusTrailingSlDollars);
+                    double slTicks = Math.Round(effectiveSlDollars / (Contracts * Instrument.MasterInstrument.PointValue * TickSize));
+                    candidateSl = Instrument.MasterInstrument.RoundToTickSize(Low[0] + (slTicks * TickSize));
                 }
                 else
                 {
@@ -1130,8 +1148,13 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int Ticket4PlusSlAdvanceTicks { get; set; }
 
         [NinjaScriptProperty]
+        [Range(2.0, 100.0)]
+        [Display(Name = "T4+ Trailing SL Escudo ($ USD)", Description = "Distancia de Trailing Stop para Relevos T4+ ($10 USD nativo MES = 8 ticks / auto-escala a $100 ES). Persigue al precio a favor a esta distancia.", GroupName = "08. Opción B: Salto Escalonado de Stop Loss", Order = 6)]
+        public double Ticket4PlusTrailingSlDollars { get; set; }
+
+        [NinjaScriptProperty]
         [Range(0, 10)]
-        [Display(Name = "Colchón Respiro SL Banda Media T1 (Ticks)", Description = "Margen de holgura detrás de la Banda Media en Ticket 1 (por defecto: 3 ticks - v4.0)", GroupName = "08. Opción B: Salto Escalonado de Stop Loss", Order = 6)]
+        [Display(Name = "Colchón Respiro SL Banda Media T1 (Ticks)", Description = "Margen de holgura detrás de la Banda Media en Ticket 1 (por defecto: 3 ticks - v4.0)", GroupName = "08. Opción B: Salto Escalonado de Stop Loss", Order = 7)]
         public int SlBufferTicks { get; set; }
 
         [NinjaScriptProperty]
