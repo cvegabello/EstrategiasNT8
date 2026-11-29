@@ -52,7 +52,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     public class Tick610_DumboES : Strategy
     {
         #region Constantes Centralizadas
-        private const string STRATEGY_VERSION = "5.1";
+        private const string STRATEGY_VERSION = "5.2";
         #endregion
 
         #region Enumeraciones
@@ -126,7 +126,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description                                 = "Tick610_DumboES v5.1: Ciclo de Vida Perfecto - T1 de Puerto ($60), Relevos Pacientes ($30), T4+ Trailing Escudo $10 USD ($20 TP), Colchón 3tk.";
+                Description                                 = "Tick610_DumboES v5.2: Ciclo de Vida Perfecto - Puerto Estricto Total, Relevos Dinámicos (1b descanso), T4+ Trailing Escudo $20 USD, Cuarentena 2 min, Colchón 3tk.";
                 Name                                        = "Tick610_DumboES";
                 Calculate                                   = Calculate.OnBarClose; // Ejecución limpia al cierre de barra
                 EntriesPerDirection                         = 1;
@@ -144,7 +144,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BarsRequiredToTrade                         = 200;
 
                 // 01. Información de Versión
-                Version                                     = string.Format("v{0} (Dumbo v5.1: T1 Puerto | Relevos Pacientes | T4+ Trailing ${1:F0} USD)", STRATEGY_VERSION, Ticket4PlusTrailingSlDollars);
+                Version                                     = string.Format("v{0} (Dumbo v5.2: T1 Puerto Estricto | Relevos 1b | T4+ Trailing ${1:F0} USD | Cuarentena {2}m)", STRATEGY_VERSION, Ticket4PlusTrailingSlDollars, QuarantineMinutes);
 
                 // 02. Gestión de Posición
                 Contracts                                   = 1;      // Número de contratos a operar (estricto monocontrato)
@@ -179,7 +179,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Ticket4PlusTpDollars                        = 20.0;   // TP Limit Tickets 4+: $20 MES / $200 ES (16 ticks = 4 pts)
 
                 // 07. Campaña de Relevos: Distancias Mínimas y Relevos
-                RelayCooldownBars                           = 3;      // Barras de descanso táctico entre relevos (3 barras v3.4)
+                RelayCooldownBars                           = 1;      // Barras de descanso táctico entre relevos (1 barra v5.2)
                 RelayMinDistanceTicks                       = 30;     // Ticks mínimos fuera de Banda 3.5 para habilitar Tickets 2 y 3
                 RelayLateMinDistanceTicks                   = 35;     // Ticks mínimos fuera de Banda 3.5 para habilitar Tickets 4 en adelante (El Peaje Caro)
 
@@ -189,11 +189,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 StagedStage2DistanceTicks                   = 40;     // Umbral de distancia para Stage 2 (≥ 40 ticks)
                 StagedStage2SlAdvanceTicks                  = 20;     // Avance del SL por delante de Banda 3.5 en Stage 2 (20 ticks)
                 Ticket4PlusSlAdvanceTicks                   = 12;     // Avance ceñido de SL por delante de Banda 3.5 en Tickets 4+ (12 ticks = blindaje de ganancias)
-                Ticket4PlusTrailingSlDollars                = 10.0;   // v5.1: Trailing Stop Escudo para Relevos T4+ ($10 USD en MES = 8 ticks / $100 en ES)
+                Ticket4PlusTrailingSlDollars                = 20.0;   // v5.2: Trailing Stop Escudo para Relevos T4+ ($20 USD en MES = 16 ticks / $200 en ES)
                 SlBufferTicks                               = 3;      // Colchón de respiro detrás de la Banda Media en Ticket 1 (3 ticks - v4.0 Default)
 
                 // 09. Gestión de Seguridad y Cuarentena
-                QuarantineMinutes                           = 0;      // Minutos de congelamiento tras finalizar campaña o SL secundario (0 min v3.4 - gobernado por barras)
+                QuarantineMinutes                           = 2;      // Minutos de congelamiento tras finalizar campaña o SL secundario (2 min v5.2)
                 MaxCatastrophicStopTicks                    = 80;     // Stop de emergencia máximo absoluto (80 ticks = 20 pts = $100 MES / $1000 ES)
 
                 // 10. Canales e Indicadores Técnicos
@@ -364,6 +364,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                             Time[0], STRATEGY_VERSION, pnl, CooldownBarsAfterExit));
                         lastCompletedTicket = 0;
                         currentTicketNumber = 0;
+                        hasPriceBeenInsideChannel = false; // v5.2: Exige volver al puerto antes de nuevo intento
                     }
                     else
                     {
@@ -376,6 +377,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                             Time[0], STRATEGY_VERSION, currentTicketNumber, pnl, QuarantineMinutes));
                         lastCompletedTicket = 0;
                         currentTicketNumber = 0;
+                        hasPriceBeenInsideChannel = false; // v5.2: Exige volver al puerto antes de nuevo intento
                     }
                 }
             }
@@ -416,6 +418,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     Time[0], STRATEGY_VERSION, GetTriggerBandName()));
                 lastCompletedTicket = 0;
                 currentTicketNumber = 0;
+                hasPriceBeenInsideChannel = false; // v5.2: Exige volver al puerto antes de nuevo intento
                 return;
             }
 
@@ -825,6 +828,16 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             double triggerUpper = GetTriggerBandUpper(0);
             double triggerLower = GetTriggerBandLower(0);
+
+            // v5.2: Durante cuarentena activa, congelar contadores de flotación y prohibir activación de puerto
+            if (Time[0] < dumboQuarantineEndTime)
+            {
+                floatingBarsLongCount = 0;
+                floatingBarsShortCount = 0;
+                hasPriceBeenInsideChannel = false;
+                return;
+            }
+
             bool isFloatingLong  = StrictFloatingLowHigh ? (Low[0] > triggerUpper) : (Close[0] > triggerUpper);
             bool isFloatingShort = StrictFloatingLowHigh ? (High[0] < triggerLower) : (Close[0] < triggerLower);
 
@@ -838,8 +851,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             else
                 floatingBarsShortCount = 0;
 
-            // v5.0: Monitoreo de presencia dentro del canal (reseteo estructural de subasta)
-            if (Low[0] <= triggerUpper && High[0] >= triggerLower)
+            // v5.2: Monitoreo estricto de presencia 100% adentro del canal (barra completa sumergida entre bandas)
+            if (High[0] <= triggerUpper && Low[0] >= triggerLower)
             {
                 hasPriceBeenInsideChannel = true;
             }
@@ -1109,7 +1122,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "Barras de Descanso entre Relevos", Description = "Número de barras de respiro táctico tras cobrar TP antes de evaluar pasar el testigo al siguiente relevo (por defecto: 3 barras)", GroupName = "07. Campaña Relevos: Distancias Exteriores", Order = 0)]
+        [Display(Name = "Barras de Descanso entre Relevos", Description = "Número de barras de respiro táctico tras cobrar TP antes de evaluar pasar el testigo al siguiente relevo (por defecto: 1 barra - v5.2)", GroupName = "07. Campaña Relevos: Distancias Exteriores", Order = 0)]
         public int RelayCooldownBars { get; set; }
 
         [NinjaScriptProperty]
@@ -1149,7 +1162,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(2.0, 100.0)]
-        [Display(Name = "T4+ Trailing SL Escudo ($ USD)", Description = "Distancia de Trailing Stop para Relevos T4+ ($10 USD nativo MES = 8 ticks / auto-escala a $100 ES). Persigue al precio a favor a esta distancia.", GroupName = "08. Opción B: Salto Escalonado de Stop Loss", Order = 6)]
+        [Display(Name = "T4+ Trailing SL Escudo ($ USD)", Description = "Distancia de Trailing Stop para Relevos T4+ ($20 USD nativo MES = 16 ticks / auto-escala a $200 ES - v5.2). Persigue al precio a favor a esta distancia.", GroupName = "08. Opción B: Salto Escalonado de Stop Loss", Order = 6)]
         public double Ticket4PlusTrailingSlDollars { get; set; }
 
         [NinjaScriptProperty]
@@ -1159,7 +1172,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(0, 60)]
-        [Display(Name = "Minutos Cuarentena de Saciedad", Description = "Minutos de congelamiento tras finalizar campaña o SL secundario (por defecto: 0 min - gobernado por barras)", GroupName = "09. Gestión de Seguridad y Cuarentena", Order = 1)]
+        [Display(Name = "Minutos Cuarentena de Saciedad", Description = "Minutos de congelamiento tras finalizar campaña o SL secundario (por defecto: 2 min - v5.2)", GroupName = "09. Gestión de Seguridad y Cuarentena", Order = 1)]
         public int QuarantineMinutes { get; set; }
 
         [NinjaScriptProperty]
