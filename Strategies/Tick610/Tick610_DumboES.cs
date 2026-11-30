@@ -52,7 +52,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     public class Tick610_DumboES : Strategy
     {
         #region Constantes Centralizadas
-        private const string STRATEGY_VERSION = "5.2";
+        private const string STRATEGY_VERSION = "5.3";
         #endregion
 
         #region Enumeraciones
@@ -110,6 +110,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double currentTpPriceGlobal  = 0.0;
         private int    entryBarGlobal        = -1;
         private int    stagedBufferUsedTicks = 0;     // Opción B: 0 = Banda 3.5 (-1tk), 12 = +12tk, 20 = +20tk
+        private bool   isT1UsingBlueBandSl   = false; // v5.3: true si T1 usó SL en Línea Azul por pendiente plana de Línea Blanca
 
         // Control de Interfaz WPF (Botón de Pánico)
         private Chart  chartWindow           = null;
@@ -126,7 +127,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description                                 = "Tick610_DumboES v5.2: Ciclo de Vida Perfecto - Puerto Estricto Total, Relevos Pacientes (3b descanso), T4+ Trailing Escudo $20 USD, Cuarentena 2 min, Colchón 3tk.";
+                Description                                 = "Tick610_DumboES v5.3: Ciclo de Vida Perfecto - T1 SL Adaptativo por Pendiente Midline, Puerto 50%, Relevos 3b, T4+ Trailing Escudo $20 USD, Colchón 3tk.";
                 Name                                        = "Tick610_DumboES";
                 Calculate                                   = Calculate.OnBarClose; // Ejecución limpia al cierre de barra
                 EntriesPerDirection                         = 1;
@@ -144,7 +145,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BarsRequiredToTrade                         = 200;
 
                 // 01. Información de Versión
-                Version                                     = string.Format("v{0} (Dumbo v5.2: T1 Puerto Estricto | Relevos 3b | T4+ Trailing ${1:F0} USD | Cuarentena {2}m)", STRATEGY_VERSION, Ticket4PlusTrailingSlDollars, QuarantineMinutes);
+                Version                                     = string.Format("v{0} (Dumbo v5.3: T1 SL Adaptativo | Puerto 50% | Relevos 3b | T4+ Trailing ${1:F0} USD | Cuarentena {2}m)", STRATEGY_VERSION, Ticket4PlusTrailingSlDollars, QuarantineMinutes);
 
                 // 02. Gestión de Posición
                 Contracts                                   = 1;      // Número de contratos a operar (estricto monocontrato)
@@ -192,6 +193,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Ticket4PlusSlAdvanceTicks                   = 12;     // Avance ceñido de SL por delante de Banda 3.5 en Tickets 4+ (12 ticks = blindaje de ganancias)
                 Ticket4PlusTrailingSlDollars                = 20.0;   // v5.2: Trailing Stop Escudo para Relevos T4+ ($20 USD en MES = 16 ticks / $200 en ES)
                 SlBufferTicks                               = 3;      // Colchón de respiro detrás de la Banda Media en Ticket 1 (3 ticks - v4.0 Default)
+                MidlineSlopeLookback                        = 3;      // v5.3: Barras hacia atrás para medir la pendiente de Línea Blanca en T1
+                MidlineSlopeThresholdTicks                  = 2.0;    // v5.3: Umbral de ticks: si la pendiente es menor a esto, T1 usa SL ceñido en Línea Azul
+                SlBufferBlueBandT1Ticks                     = 1;      // v5.3: Colchón de respiro detrás de la Línea Azul cuando la pendiente es plana (1 tick)
 
                 // 09. Gestión de Seguridad y Cuarentena
                 QuarantineMinutes                           = 2;      // Minutos de congelamiento tras finalizar campaña o SL secundario (2 min v5.2)
@@ -216,6 +220,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 dumboQuarantineEndTime  = DateTime.MinValue;
                 isWaveActive            = false;
                 hasPriceBeenInsideChannel = false;
+                isT1UsingBlueBandSl       = false;
                 lastReportedTradeCount  = (SystemPerformance != null && SystemPerformance.AllTrades != null) ? SystemPerformance.AllTrades.Count : 0;
 
                 // Instanciación de Indicadores Técnicos en memoria
@@ -366,6 +371,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         lastCompletedTicket = 0;
                         currentTicketNumber = 0;
                         hasPriceBeenInsideChannel = false; // v5.2: Exige volver al puerto antes de nuevo intento
+                        isT1UsingBlueBandSl = false;
                     }
                     else
                     {
@@ -379,6 +385,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         lastCompletedTicket = 0;
                         currentTicketNumber = 0;
                         hasPriceBeenInsideChannel = false; // v5.2: Exige volver al puerto antes de nuevo intento
+                        isT1UsingBlueBandSl = false;
                     }
                 }
             }
@@ -630,8 +637,25 @@ namespace NinjaTrader.NinjaScript.Strategies
             double tpTicks = Math.Round(effectiveTpDollars / (Contracts * Instrument.MasterInstrument.PointValue * TickSize));
             currentTpPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(entryPriceGlobal + (tpTicks * TickSize));
 
-            // SL Inicial en Banda Media (Keltner Midline - 2 ticks) - Versión 3.1
-            currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(keltnerBig.Midline[0] - (SlBufferTicks * TickSize));
+            // v5.3: Evaluación adaptativa de pendiente de la Línea Blanca (Banda Media 52 EMA)
+            double midlineSlopeTicks = (keltnerBig.Midline[0] - keltnerBig.Midline[MidlineSlopeLookback]) / TickSize;
+            string slDetailTxt = "";
+
+            if (midlineSlopeTicks < MidlineSlopeThresholdTicks)
+            {
+                // Pendiente débil / plana: SL ceñido detrás de la Línea Azul
+                isT1UsingBlueBandSl = true;
+                currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(GetTriggerBandUpper(0) - (SlBufferBlueBandT1Ticks * TickSize));
+                slDetailTxt = string.Format("Línea Azul -{0}tk [Pendiente Plana: {1:F1}tk < {2:F1}tk]", SlBufferBlueBandT1Ticks, midlineSlopeTicks, MidlineSlopeThresholdTicks);
+            }
+            else
+            {
+                // Pendiente fuerte: SL amplio detrás de la Línea Blanca (Midline)
+                isT1UsingBlueBandSl = false;
+                currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(keltnerBig.Midline[0] - (SlBufferTicks * TickSize));
+                slDetailTxt = string.Format("Línea Blanca Midline -{0}tk [Pendiente Fuerte: {1:F1}tk >= {2:F1}tk]", SlBufferTicks, midlineSlopeTicks, MidlineSlopeThresholdTicks);
+            }
+
             currentSlPriceGlobal = Math.Max(currentSlPriceGlobal, entryPriceGlobal - (MaxCatastrophicStopTicks * TickSize));
 
             EnterLong(Contracts, "Dumbo_Long_T1");
@@ -639,10 +663,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             Print(string.Format("*************************************************************************************************************\n" +
                                 "{0} - [EQUIPO DUMBO v{1} | ¡DESPEGUE TICKET 1 ALCISTA DISPARADO!] Separación: +{2:F1}tk (mín {3}tk).\n" +
-                                ">>> DETALLE: Entrada: {4:F2} | TP Limit: {5:F2} (+${6:F0} USD / {7}tk) | SL Inicial: {8:F2} (Banda Media Midline - Colchón {9}tk) | Gatillo: " + GetTriggerBandName() + " | EMA200 Abismo: {10}b\n" +
+                                ">>> DETALLE: Entrada: {4:F2} | TP Limit: {5:F2} (+${6:F0} USD / {7}tk) | SL Adaptativo: {8:F2} ({9}) | Gatillo: " + GetTriggerBandName() + " | EMA200 Abismo: {10}b\n" +
                                 ">>> AUDITORÍA TEMA 9: [tema9[0]: {11:F2} | tema9[1]: {12:F2} | tema9[{13}]: {14:F2} | Slope: {15:F2}tk | RequireTemaSlope: {16}]\n" +
                                 "*************************************************************************************************************",
-                Time[0], STRATEGY_VERSION, separationTicks, MinSeparationFromBand35Ticks, entryPriceGlobal, currentTpPriceGlobal, effectiveTpDollars, tpTicks, currentSlPriceGlobal, SlBufferTicks, barsEmaBelowOppositeCount,
+                Time[0], STRATEGY_VERSION, separationTicks, MinSeparationFromBand35Ticks, entryPriceGlobal, currentTpPriceGlobal, effectiveTpDollars, tpTicks, currentSlPriceGlobal, slDetailTxt, barsEmaBelowOppositeCount,
                 tema9[0], tema9[1], TemaSlopeLookback, tema9[TemaSlopeLookback], temaSlope, RequireTemaSlope));
         }
 
@@ -660,8 +684,25 @@ namespace NinjaTrader.NinjaScript.Strategies
             double tpTicks = Math.Round(effectiveTpDollars / (Contracts * Instrument.MasterInstrument.PointValue * TickSize));
             currentTpPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(entryPriceGlobal - (tpTicks * TickSize));
 
-            // SL Inicial en Banda Media (Keltner Midline + 2 ticks) - Versión 3.1
-            currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(keltnerBig.Midline[0] + (SlBufferTicks * TickSize));
+            // v5.3: Evaluación adaptativa de pendiente de la Línea Blanca (Banda Media 52 EMA)
+            double midlineSlopeTicks = (keltnerBig.Midline[MidlineSlopeLookback] - keltnerBig.Midline[0]) / TickSize;
+            string slDetailTxt = "";
+
+            if (midlineSlopeTicks < MidlineSlopeThresholdTicks)
+            {
+                // Pendiente débil / plana: SL ceñido detrás de la Línea Azul
+                isT1UsingBlueBandSl = true;
+                currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(GetTriggerBandLower(0) + (SlBufferBlueBandT1Ticks * TickSize));
+                slDetailTxt = string.Format("Línea Azul +{0}tk [Pendiente Plana: {1:F1}tk < {2:F1}tk]", SlBufferBlueBandT1Ticks, midlineSlopeTicks, MidlineSlopeThresholdTicks);
+            }
+            else
+            {
+                // Pendiente fuerte: SL amplio detrás de la Línea Blanca (Midline)
+                isT1UsingBlueBandSl = false;
+                currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(keltnerBig.Midline[0] + (SlBufferTicks * TickSize));
+                slDetailTxt = string.Format("Línea Blanca Midline +{0}tk [Pendiente Fuerte: {1:F1}tk >= {2:F1}tk]", SlBufferTicks, midlineSlopeTicks, MidlineSlopeThresholdTicks);
+            }
+
             currentSlPriceGlobal = Math.Min(currentSlPriceGlobal, entryPriceGlobal + (MaxCatastrophicStopTicks * TickSize));
 
             EnterShort(Contracts, "Dumbo_Short_T1");
@@ -669,10 +710,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             Print(string.Format("*************************************************************************************************************\n" +
                                 "{0} - [EQUIPO DUMBO v{1} | ¡DESPEGUE TICKET 1 BAJISTA DISPARADO!] Separación: +{2:F1}tk (mín {3}tk).\n" +
-                                ">>> DETALLE: Entrada: {4:F2} | TP Limit: {5:F2} (+${6:F0} USD / {7}tk) | SL Inicial: {8:F2} (Banda Media Midline + Colchón {9}tk) | Gatillo: " + GetTriggerBandName() + " | EMA200 Abismo: {10}b\n" +
+                                ">>> DETALLE: Entrada: {4:F2} | TP Limit: {5:F2} (+${6:F0} USD / {7}tk) | SL Adaptativo: {8:F2} ({9}) | Gatillo: " + GetTriggerBandName() + " | EMA200 Abismo: {10}b\n" +
                                 ">>> AUDITORÍA TEMA 9: [tema9[0]: {11:F2} | tema9[1]: {12:F2} | tema9[{13}]: {14:F2} | Slope: {15:F2}tk | RequireTemaSlope: {16}]\n" +
                                 "*************************************************************************************************************",
-                Time[0], STRATEGY_VERSION, separationTicks, MinSeparationFromBand35Ticks, entryPriceGlobal, currentTpPriceGlobal, effectiveTpDollars, tpTicks, currentSlPriceGlobal, SlBufferTicks, barsEmaAboveOppositeCount,
+                Time[0], STRATEGY_VERSION, separationTicks, MinSeparationFromBand35Ticks, entryPriceGlobal, currentTpPriceGlobal, effectiveTpDollars, tpTicks, currentSlPriceGlobal, slDetailTxt, barsEmaAboveOppositeCount,
                 tema9[0], tema9[1], TemaSlopeLookback, tema9[TemaSlopeLookback], temaSlope, RequireTemaSlope));
         }
 
@@ -700,8 +741,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                 double candidateSl = 0.0;
                 if (currentTicketNumber == 1)
                 {
-                    // Ticket 1 (v3.2): Trailing dinámico persiguiendo a la Banda Media (Midline)
-                    candidateSl = Instrument.MasterInstrument.RoundToTickSize(keltnerBig.Midline[0] - (SlBufferTicks * TickSize));
+                    if (isT1UsingBlueBandSl)
+                    {
+                        // Ticket 1 adaptativo (v5.3): Pendiente plana, trailing en Línea Azul
+                        candidateSl = Instrument.MasterInstrument.RoundToTickSize(GetTriggerBandUpper(0) - (SlBufferBlueBandT1Ticks * TickSize));
+                    }
+                    else
+                    {
+                        // Ticket 1 adaptativo: Pendiente fuerte, trailing en Banda Media (Midline)
+                        candidateSl = Instrument.MasterInstrument.RoundToTickSize(keltnerBig.Midline[0] - (SlBufferTicks * TickSize));
+                    }
                 }
                 else if (currentTicketNumber >= 4)
                 {
@@ -738,8 +787,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                 double candidateSl = 0.0;
                 if (currentTicketNumber == 1)
                 {
-                    // Ticket 1 (v3.2): Trailing dinámico persiguiendo a la Banda Media (Midline)
-                    candidateSl = Instrument.MasterInstrument.RoundToTickSize(keltnerBig.Midline[0] + (SlBufferTicks * TickSize));
+                    if (isT1UsingBlueBandSl)
+                    {
+                        // Ticket 1 adaptativo (v5.3): Pendiente plana, trailing en Línea Azul
+                        candidateSl = Instrument.MasterInstrument.RoundToTickSize(GetTriggerBandLower(0) + (SlBufferBlueBandT1Ticks * TickSize));
+                    }
+                    else
+                    {
+                        // Ticket 1 adaptativo: Pendiente fuerte, trailing en Banda Media (Midline)
+                        candidateSl = Instrument.MasterInstrument.RoundToTickSize(keltnerBig.Midline[0] + (SlBufferTicks * TickSize));
+                    }
                 }
                 else if (currentTicketNumber >= 4)
                 {
@@ -996,6 +1053,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 waitingForNextRelay = false;
                 currentTicketNumber = 0;
                 lastCompletedTicket = 0;
+                isT1UsingBlueBandSl = false;
             }
 
             Print(string.Format("{0} - [ESTADO DUMBO v{1}] Estrategia {2}.",
@@ -1181,6 +1239,21 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(0, 10)]
         [Display(Name = "Colchón Respiro SL Banda Media T1 (Ticks)", Description = "Margen de holgura detrás de la Banda Media en Ticket 1 (por defecto: 3 ticks - v4.0)", GroupName = "08. Opción B: Salto Escalonado de Stop Loss", Order = 7)]
         public int SlBufferTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 10)]
+        [Display(Name = "Lookback Pendiente Línea Blanca (Barras)", Description = "Barras hacia atrás para medir la pendiente de la Banda Media (52 EMA) en Ticket 1 (por defecto: 3 barras)", GroupName = "08. Opción B: Salto Escalonado de Stop Loss", Order = 8)]
+        public int MidlineSlopeLookback { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0.0, 20.0)]
+        [Display(Name = "Umbral Pendiente Línea Blanca (Ticks)", Description = "Pendiente mínima en ticks en Lookback barras de la Banda Media para considerar tendencia fuerte. Si es menor, T1 usa SL ceñido en Línea Azul (por defecto: 2.0 ticks)", GroupName = "08. Opción B: Salto Escalonado de Stop Loss", Order = 9)]
+        public double MidlineSlopeThresholdTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 10)]
+        [Display(Name = "Colchón SL Línea Azul T1 Plano (Ticks)", Description = "Ticks de respiro detrás de la Banda Azul cuando la pendiente de la línea blanca es plana (por defecto: 1 tick)", GroupName = "08. Opción B: Salto Escalonado de Stop Loss", Order = 10)]
+        public int SlBufferBlueBandT1Ticks { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 60)]
