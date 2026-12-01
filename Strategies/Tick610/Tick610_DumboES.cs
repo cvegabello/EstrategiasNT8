@@ -52,7 +52,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     public class Tick610_DumboES : Strategy
     {
         #region Constantes Centralizadas
-        private const string STRATEGY_VERSION = "5.3";
+        private const string STRATEGY_VERSION = "5.31";
         #endregion
 
         #region Enumeraciones
@@ -128,7 +128,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description                                 = "Tick610_DumboES v5.3: Ciclo de Vida Perfecto - T1 SL Adaptativo por Pendiente Normalizada OLS/ATR14 (0.16), Puerto 50%, Relevos 3b, T4+ Trailing Escudo $20 USD, Colchón 3tk.";
+                Description                                 = "Tick610_DumboES v5.31: Ciclo de Vida Perfecto - Distancia EMA200 >= 10tk a Banda 3.5 en T1, SL Adaptativo OLS/ATR14 (0.16), Puerto 50%, Relevos 3b, T4+ Escudo $20 USD.";
                 Name                                        = "Tick610_DumboES";
                 Calculate                                   = Calculate.OnBarClose; // Ejecución limpia al cierre de barra
                 EntriesPerDirection                         = 1;
@@ -146,7 +146,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BarsRequiredToTrade                         = 200;
 
                 // 01. Información de Versión
-                Version                                     = string.Format("v{0} (Dumbo v5.3: T1 SL Adaptativo Norm ({1:F2}) | Puerto 50% | Relevos 3b | T4+ Trailing ${2:F0} USD | Cuarentena {3}m)", STRATEGY_VERSION, MidlineSlopeThresholdNorm, Ticket4PlusTrailingSlDollars, QuarantineMinutes);
+                Version                                     = string.Format("v{0} (Dumbo v5.31: EMA>=10tk | T1 SL Adapt ({1:F2}) | Puerto 50% | Relevos 3b | T4+ ${2:F0} | Cuarentena {3}m)", STRATEGY_VERSION, MidlineSlopeThresholdNorm, Ticket4PlusTrailingSlDollars, QuarantineMinutes);
 
                 // 02. Gestión de Posición
                 Contracts                                   = 1;      // Número de contratos a operar (estricto monocontrato)
@@ -172,6 +172,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EmaOppositeBandTarget                       = BandaOpuestaEnum.BandaGrande35; // Umbral: fuera del Canal Grande 3.5 opuesto
                 EmaSlopeLookback                            = 3;      // Barras para medir la pendiente de la EMA 200
                 RequireEmaSlope                             = true;   // Exigir que la pendiente de EMA 200 esté a favor del trade
+                MinEmaDistanceFromBigBandTicks              = 10.0;   // v5.31: Separación mínima (>= 10 ticks) entre EMA 200 y banda externa 3.5 al disparar Ticket 1
                 SoundAlertEma40                             = "Ding.wav"; // Archivo de sonido para alerta de EMA 40b en sounds/
                 EnableEma40Sound                            = true;   // Activar sonido de campanita al tocar 40 barras
                 EnableEma40Visual                           = true;   // Activar flecha y texto en gráfica al tocar 40 barras
@@ -603,14 +604,23 @@ namespace NinjaTrader.NinjaScript.Strategies
                 double separationTicks = (Close[0] - GetTriggerBandUpper(0)) / TickSize;
                 double temaSlope = (tema9[0] - tema9[TemaSlopeLookback]) / TemaSlopeLookback;
                 double emaSlope = (ema200[0] - ema200[EmaSlopeLookback]);
+                // v5.31: Distancia en ticks de la EMA 200 por debajo de la banda externa inferior del Canal Grande (3.5 ATR)
+                double emaDistFromBigBandTicks = (keltnerBig.Lower[0] - ema200[0]) / TickSize;
 
                 if (separationTicks >= MinSeparationFromBand35Ticks
                     && barsEmaBelowOppositeCount >= MinBarsEmaOpposite
                     && (!RequireEmaSlope || (ema200[0] >= ema200[EmaSlopeLookback]))
                     && (!RequireTemaSlope || (tema9[0] > tema9[1] && tema9[0] > tema9[TemaSlopeLookback])))
                 {
+                    if (emaDistFromBigBandTicks < MinEmaDistanceFromBigBandTicks)
+                    {
+                        Print(string.Format("{0} - [EQUIPO DUMBO v{1} | BLOQUEO EMA200 T1 LONG] Distancia EMA200 a Banda 3.5 Inferior ({2:F1}tk) < Mínimo ({3:F1}tk).",
+                            Time[0], STRATEGY_VERSION, emaDistFromBigBandTicks, MinEmaDistanceFromBigBandTicks));
+                        return;
+                    }
+
                     hasPriceBeenInsideChannel = false; // Se consume el boleto de salida de puerto
-                    EjecutarTicket1Long(separationTicks, temaSlope, emaSlope);
+                    EjecutarTicket1Long(separationTicks, temaSlope, emaSlope, emaDistFromBigBandTicks);
                     return;
                 }
             }
@@ -629,14 +639,23 @@ namespace NinjaTrader.NinjaScript.Strategies
                 double separationTicks = (GetTriggerBandLower(0) - Close[0]) / TickSize;
                 double temaSlope = (tema9[TemaSlopeLookback] - tema9[0]) / TemaSlopeLookback;
                 double emaSlope = (ema200[EmaSlopeLookback] - ema200[0]);
+                // v5.31: Distancia en ticks de la EMA 200 por encima de la banda externa superior del Canal Grande (3.5 ATR)
+                double emaDistFromBigBandTicks = (ema200[0] - keltnerBig.Upper[0]) / TickSize;
 
                 if (separationTicks >= MinSeparationFromBand35Ticks
                     && barsEmaAboveOppositeCount >= MinBarsEmaOpposite
                     && (!RequireEmaSlope || (ema200[0] <= ema200[EmaSlopeLookback]))
                     && (!RequireTemaSlope || (tema9[0] < tema9[1] && tema9[0] < tema9[TemaSlopeLookback])))
                 {
+                    if (emaDistFromBigBandTicks < MinEmaDistanceFromBigBandTicks)
+                    {
+                        Print(string.Format("{0} - [EQUIPO DUMBO v{1} | BLOQUEO EMA200 T1 SHORT] Distancia EMA200 a Banda 3.5 Superior ({2:F1}tk) < Mínimo ({3:F1}tk).",
+                            Time[0], STRATEGY_VERSION, emaDistFromBigBandTicks, MinEmaDistanceFromBigBandTicks));
+                        return;
+                    }
+
                     hasPriceBeenInsideChannel = false; // Se consume el boleto de salida de puerto
-                    EjecutarTicket1Short(separationTicks, temaSlope, emaSlope);
+                    EjecutarTicket1Short(separationTicks, temaSlope, emaSlope, emaDistFromBigBandTicks);
                     return;
                 }
             }
@@ -645,7 +664,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         // =================================================================================================
         // EJECUCIÓN TICKET 1 LONG
         // =================================================================================================
-        private void EjecutarTicket1Long(double separationTicks, double temaSlope, double emaSlope)
+        private void EjecutarTicket1Long(double separationTicks, double temaSlope, double emaSlope, double emaDistFromBigBandTicks)
         {
             currentTicketNumber = 1;
             entryPriceGlobal = Close[0];
@@ -682,17 +701,17 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             Print(string.Format("*************************************************************************************************************\n" +
                                 "{0} - [EQUIPO DUMBO v{1} | ¡DESPEGUE TICKET 1 ALCISTA DISPARADO!] Separación: +{2:F1}tk (mín {3}tk).\n" +
-                                ">>> DETALLE: Entrada: {4:F2} | TP Limit: {5:F2} (+${6:F0} USD / {7}tk) | SL Adaptativo: {8:F2} ({9}) | Gatillo: " + GetTriggerBandName() + " | EMA200 Abismo: {10}b\n" +
+                                ">>> DETALLE: Entrada: {4:F2} | TP Limit: {5:F2} (+${6:F0} USD / {7}tk) | SL Adaptativo: {8:F2} ({9}) | Gatillo: " + GetTriggerBandName() + " | EMA200 Abismo: {10}b (Dist Banda 3.5: {17:F1}tk)\n" +
                                 ">>> AUDITORÍA TEMA 9: [tema9[0]: {11:F2} | tema9[1]: {12:F2} | tema9[{13}]: {14:F2} | Slope: {15:F2}tk | RequireTemaSlope: {16}]\n" +
                                 "*************************************************************************************************************",
                 Time[0], STRATEGY_VERSION, separationTicks, MinSeparationFromBand35Ticks, entryPriceGlobal, currentTpPriceGlobal, effectiveTpDollars, tpTicks, currentSlPriceGlobal, slDetailTxt, barsEmaBelowOppositeCount,
-                tema9[0], tema9[1], TemaSlopeLookback, tema9[TemaSlopeLookback], temaSlope, RequireTemaSlope));
+                tema9[0], tema9[1], TemaSlopeLookback, tema9[TemaSlopeLookback], temaSlope, RequireTemaSlope, emaDistFromBigBandTicks));
         }
 
         // =================================================================================================
         // EJECUCIÓN TICKET 1 SHORT
         // =================================================================================================
-        private void EjecutarTicket1Short(double separationTicks, double temaSlope, double emaSlope)
+        private void EjecutarTicket1Short(double separationTicks, double temaSlope, double emaSlope, double emaDistFromBigBandTicks)
         {
             currentTicketNumber = 1;
             entryPriceGlobal = Close[0];
@@ -729,11 +748,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             Print(string.Format("*************************************************************************************************************\n" +
                                 "{0} - [EQUIPO DUMBO v{1} | ¡DESPEGUE TICKET 1 BAJISTA DISPARADO!] Separación: +{2:F1}tk (mín {3}tk).\n" +
-                                ">>> DETALLE: Entrada: {4:F2} | TP Limit: {5:F2} (+${6:F0} USD / {7}tk) | SL Adaptativo: {8:F2} ({9}) | Gatillo: " + GetTriggerBandName() + " | EMA200 Abismo: {10}b\n" +
+                                ">>> DETALLE: Entrada: {4:F2} | TP Limit: {5:F2} (+${6:F0} USD / {7}tk) | SL Adaptativo: {8:F2} ({9}) | Gatillo: " + GetTriggerBandName() + " | EMA200 Abismo: {10}b (Dist Banda 3.5: {17:F1}tk)\n" +
                                 ">>> AUDITORÍA TEMA 9: [tema9[0]: {11:F2} | tema9[1]: {12:F2} | tema9[{13}]: {14:F2} | Slope: {15:F2}tk | RequireTemaSlope: {16}]\n" +
                                 "*************************************************************************************************************",
                 Time[0], STRATEGY_VERSION, separationTicks, MinSeparationFromBand35Ticks, entryPriceGlobal, currentTpPriceGlobal, effectiveTpDollars, tpTicks, currentSlPriceGlobal, slDetailTxt, barsEmaAboveOppositeCount,
-                tema9[0], tema9[1], TemaSlopeLookback, tema9[TemaSlopeLookback], temaSlope, RequireTemaSlope));
+                tema9[0], tema9[1], TemaSlopeLookback, tema9[TemaSlopeLookback], temaSlope, RequireTemaSlope, emaDistFromBigBandTicks));
         }
 
         // =================================================================================================
@@ -1183,15 +1202,20 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool RequireEmaSlope { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Sonido Alerta EMA 40b", Description = "Archivo de audio .wav ubicado en la carpeta sounds de NinjaTrader 8 (por defecto Ding.wav)", GroupName = "05. Filtro Macro EMA 200", Order = 5)]
+        [Range(0.0, 100.0)]
+        [Display(Name = "Distancia Mínima EMA 200 a Banda 3.5 (Ticks)", Description = "Separación mínima en ticks entre la EMA 200 y la banda externa del Canal Grande (3.5 ATR) al momento de disparar Ticket 1 (por defecto: 10 ticks)", GroupName = "05. Filtro Macro EMA 200", Order = 5)]
+        public double MinEmaDistanceFromBigBandTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Sonido Alerta EMA 40b", Description = "Archivo de audio .wav ubicado en la carpeta sounds de NinjaTrader 8 (por defecto Ding.wav)", GroupName = "05. Filtro Macro EMA 200", Order = 6)]
         public string SoundAlertEma40 { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Activar Sonido Alerta EMA 40b", Description = "true: Emite alerta sonora al momento en que EMA 200 alcanza 40 barras continuas en abismo", GroupName = "05. Filtro Macro EMA 200", Order = 6)]
+        [Display(Name = "Activar Sonido Alerta EMA 40b", Description = "true: Emite alerta sonora al momento en que EMA 200 alcanza 40 barras continuas en abismo", GroupName = "05. Filtro Macro EMA 200", Order = 7)]
         public bool EnableEma40Sound { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Activar Flecha Visual EMA 40b", Description = "true: Dibuja flecha y texto en la gráfica cuando EMA 200 alcanza 40 barras continuas en abismo", GroupName = "05. Filtro Macro EMA 200", Order = 7)]
+        [Display(Name = "Activar Flecha Visual EMA 40b", Description = "true: Dibuja flecha y texto en la gráfica cuando EMA 200 alcanza 40 barras continuas en abismo", GroupName = "05. Filtro Macro EMA 200", Order = 8)]
         public bool EnableEma40Visual { get; set; }
 
         [NinjaScriptProperty]
