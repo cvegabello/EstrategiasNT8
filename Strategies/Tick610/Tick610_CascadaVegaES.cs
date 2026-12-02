@@ -25,7 +25,7 @@ using NinjaTrader.NinjaScript.DrawingTools;
 // =========================================================================================================
 // ESTRATEGIA: Tick610_CascadaVegaES - "Cascada Vega ES/MES"
 // Desarrollado con Mentoría Cuantitativa Institucional para Gráficas de 610 Ticks en Futuros ES / MES.
-// VERSIÓN: 8.3 - Cascada Vega ES/MES [Filtro Mayorista de Línea Media, Peldaño Flexible, Freno de Cuna, MES Nativo]
+// VERSIÓN: 9.0 - Cascada Vega ES/MES [Selector 1/2/3 Contratos Cajero, Break-Even Global con Colchón, Stop Real Broker y Blindaje EMA 0.04]
 //
 // LOS ASES ACTIVOS:
 //   1. As 4: [Cascada]   - El Tren Bala Institucional con Entrada Rápida Pura
@@ -60,8 +60,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         #region Variables y Enumeraciones
 
         // === CONSTANTES GLOBALES DE VERSIÓN Y ARQUITECTURA ===
-        public const string STRATEGY_VERSION = "8.3";
-        public const string RATCHET_GROUP_NAME = "06. As 3: Ratchet v8.3";
+        public const string STRATEGY_VERSION = "9.0";
+        public const string RATCHET_GROUP_NAME = "06. As 3: Ratchet v9.0";
 
         // === ENUMERACIÓN DE MODO OPERATIVO DE CASCADA v7.0 ===
         public enum CascadaModoEnum
@@ -121,6 +121,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         private bool   ratchetEarlySwingPassed = false; // Flag para indicar que superó la prueba de Swing Temprano (v7.0)
         private int    ratchetLongCooldownUntilBar = -1;// Barra hasta la cual están bloqueadas las compras Long tras stop/aborto (v7.0)
         private int    ratchetShortCooldownUntilBar = -1;// Barra hasta la cual están bloqueadas las ventas Short tras stop/aborto (v7.0)
+        private int    ratchetEntryQty = 1;             // v9.0: Cantidad original de contratos de la entrada Ratchet (1=Cajero, 2=Cajero+3.5, 3=Full)
+        private double ratchetCajeroTpPrice = 0.0;      // v9.0: Precio TP Limit de El Cajero para modos de 1 y 2 contratos
+        private double ratchetCurrentStopPrice = 0.0;   // v9.0: Precio del Stop Loss físico activo en el broker (SetStopLoss)
+        private bool   ratchetGlobalBeActivated = false;// v9.0: Bandera que confirma que C2/C3 ya subieron a Break-Even Global con Colchón
 
         // === VARIABLES DEL AS 4: CASCADA (CAZADOR DE RÁPIDOS POR PENDIENTE NORMALIZADA + CANDADO SUELO $50) ===
         private int barsCascadaShortCount = 0;     // Barras con EMA200 > Upper 3.5 + 4 ticks (conteo de fondo)
@@ -163,7 +167,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double currentDailyFloor = -800.0; // Piso de pérdida en vivo (Calibrado a -$800 ES / -$80 MES)
         private int currentDailyTier = 0;          // 0 = Base (-$800), 1 = Piso 1 (+$300), 2 = Piso 2 (+$550), 3 = Trailing Infinito
         private double peakDailyClosedPnL = 0.0;   // Máximo PnL diario cerrado para arrastre del Trailing Infinito
-        private int activeTradeContracts = 3;      // Contratos asignados dinámicamente según el margen del piso
+        private int activeTradeContracts = 1;      // Contratos asignados dinámicamente según el margen del piso (v9.0: 1 por defecto)
 
         // === TRANCA DE ADAMANTIUM (GARRAS DE WOLVERINE & FILTRO ANTI-ASFIXIA) ===
         private bool   trancaActive = false;         // Bandera: ¿Se activó la tranca de adamantium en este trade?
@@ -210,7 +214,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description                                 = string.Format("Estrategia Institucional Cascada Vega ES/MES v{0} en 610 Ticks. Calibrada para MES con Filtro Mayorista de Línea Media y Freno de Cuna.", STRATEGY_VERSION);
+                Description                                 = string.Format("Estrategia Institucional Cascada Vega ES/MES v{0} en 610 Ticks. Selector 1/2/3 Contratos, BE Global con Colchón, Stop Real Broker y Blindaje EMA.", STRATEGY_VERSION);
                 Name                                        = "Tick610_CascadaVegaES";
                 Calculate                                   = Calculate.OnBarClose;
                 EntriesPerDirection                         = 3; // Permite hasta 3 contratos por dirección
@@ -238,8 +242,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 StopEntriesTime                             = 154500; // 03:45 PM EST (Bloqueo de nuevas entradas)
                 ForceCloseTime                              = 160000; // 04:00 PM EST (Liquidación obligatoria)
 
-                // Gestión de Contratos del Escuadrón
-                Contracts                                   = 3;      // Por defecto: 3 contratos (Asegurador, Estructural, Runner)
+                // Gestión de Contratos del Escuadrón (v9.0: 1 contrato por defecto para arranque seguro en vivo)
+                Contracts                                   = 1;      // 1 = Cajero Solitario | 2 = Cajero + Banda 3.5 | 3 = Escuadrón Completo (Cajero + 3.5 + Astronauta)
 
                 // Parámetros de Indicadores
                 TemaPeriod                                  = 9;
@@ -290,10 +294,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RatchetCunaMaxBars                          = 4;      // Ventana máxima de barras para evaluar muerte en la cuna (2 a 4 barras v8.3)
                 RatchetMinSwingDepthPercent                 = 15.0;   // Filtro A: Penetración mínima del 15% del espesor de Zona 1 adentrado desde Banda 1.75 (v8.1)
                 RatchetEmaMinSeparationPercent              = 5.0;    // Filtro B1: Separación mínima de EMA 200 de al menos 5% del canal fuera de Banda 1.75 (v8.1)
-                RatchetEmaMinSlopeThreshold                 = 0.025;  // Filtro B2: Umbral mínimo de pendiente normalizada LinReg/ATR de EMA 200 (>= +0.025 Long, <= -0.025 Short v8.3)
+                RatchetEmaMinSlopeThreshold                 = 0.04;   // Filtro B2: Umbral mínimo de pendiente normalizada LinReg/ATR de EMA 200 (>= +0.04 Long, <= -0.04 Short v9.0)
                 RatchetMinTemaSlope                         = 0.67;   // Filtro Inercia TEMA 9: Pendiente mínima de 0.67 pts/barra desde el Swing para autorizar disparo (v8.3)
                 RatchetStrictPeldanoEnabled                 = false;  // Peldaño Estricto en Vela 4: False por defecto = Solo quiebre direccional, permitiendo mechas contrarias (v8.3)
                 RatchetRequireOriginZoneOnly                = true;   // Filtro Mayorista / Solo Descuento: True = Prohíbe compras sobre Midline y ventas bajo Midline (v8.3)
+                RatchetCajeroTargetTicks                    = 18;     // v9.0: Meta de cobro Limit para El Cajero en modos 1 y 2 contratos (18 ticks = +$22.50 USD MES / +$225 ES)
+                RatchetGlobalBeEnabled                      = true;   // v9.0: Activar Break-Even Global con Colchón para C2/C3 apenas cobre C1
+                RatchetBeCommissionBufferTicks              = 3;      // v9.0: Ticks reservados de C1 para comisiones al calcular BE Global (3 ticks = $3.75 USD MES)
+                RatchetBeMaxCushionTicks                    = 10;     // v9.0: Colchón máximo de respiro detrás de la entrada en BE Global (10 ticks)
+                RatchetUseBrokerStopOrder                   = true;   // v9.0: Colocar Stop Loss físico real en el broker (SetStopLoss) para evitar deslizamientos OnBarClose
 
                 // Parámetros del As 4: Cascada (Cazador de Rápidos por Pendiente Normalizada + Candado Suelo $50)
                 CascadaEnabled                              = true;   // Activar As 4 Cascada Surfer (v8.1)
@@ -2067,8 +2076,16 @@ namespace NinjaTrader.NinjaScript.Strategies
             ratchetChokeActive = false;
             ratchetC1Exited = false;
             ratchetC2Exited = false;
-            if (ace != AceType.As3_Ratchet)
+            ratchetGlobalBeActivated = false;
+            ratchetCajeroTpPrice = 0.0;
+            ratchetCurrentStopPrice = 0.0;
+            if (ace == AceType.As3_Ratchet)
             {
+                ratchetEntryQty = entryContracts;
+            }
+            else
+            {
+                ratchetEntryQty = 0;
                 ratchetStartingZone = 0;
             }
 
@@ -2181,6 +2198,31 @@ namespace NinjaTrader.NinjaScript.Strategies
                     }
                 }
 
+                if (ace == AceType.As3_Ratchet)
+                {
+                    ratchetCurrentStopPrice = initialSlPrice;
+                    if (RatchetUseBrokerStopOrder)
+                    {
+                        // v9.0: Orden Stop Loss física en el broker para eliminar deslizamientos intra-vela OnBarClose
+                        SetStopLoss(signalName, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                    }
+
+                    if (ratchetEntryQty <= 2)
+                    {
+                        ratchetCajeroTpPrice = Instrument.MasterInstrument.RoundToTickSize(Close[0] + (RatchetCajeroTargetTicks * TickSize));
+                        ExitLongLimit(1, ratchetCajeroTpPrice, "Exit_Ratchet_C1_Cajero", signalName);
+                        Print(string.Format("{0} - [CASCADA_VEGA v{1} | MODO {2}] Stop Broker: {3:F2} | TP Cajero Limit (+{4}tk): {5:F2}",
+                            Time[0], STRATEGY_VERSION,
+                            ratchetEntryQty == 1 ? "1 CONTRATO (CAJERO SOLITARIO)" : "2 CONTRATOS (CAJERO + BANDA 3.5)",
+                            ratchetCurrentStopPrice, RatchetCajeroTargetTicks, ratchetCajeroTpPrice));
+                    }
+                    else
+                    {
+                        Print(string.Format("{0} - [CASCADA_VEGA v{1} | MODO 3 CONTRATOS (ESCUADRÓN COMPLETO)] Stop Broker: {2:F2}",
+                            Time[0], STRATEGY_VERSION, ratchetCurrentStopPrice));
+                    }
+                }
+
                 EnterLong(activeTradeContracts, signalName);
             }
             else // Short
@@ -2271,8 +2313,129 @@ namespace NinjaTrader.NinjaScript.Strategies
                     }
                 }
 
+                if (ace == AceType.As3_Ratchet)
+                {
+                    ratchetCurrentStopPrice = initialSlPrice;
+                    if (RatchetUseBrokerStopOrder)
+                    {
+                        // v9.0: Orden Stop Loss física en el broker para eliminar deslizamientos intra-vela OnBarClose
+                        SetStopLoss(signalName, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                    }
+
+                    if (ratchetEntryQty <= 2)
+                    {
+                        ratchetCajeroTpPrice = Instrument.MasterInstrument.RoundToTickSize(Close[0] - (RatchetCajeroTargetTicks * TickSize));
+                        ExitShortLimit(1, ratchetCajeroTpPrice, "Exit_Ratchet_C1_Cajero", signalName);
+                        Print(string.Format("{0} - [CASCADA_VEGA v{1} | MODO {2}] Stop Broker: {3:F2} | TP Cajero Limit (-{4}tk): {5:F2}",
+                            Time[0], STRATEGY_VERSION,
+                            ratchetEntryQty == 1 ? "1 CONTRATO (CAJERO SOLITARIO)" : "2 CONTRATOS (CAJERO + BANDA 3.5)",
+                            ratchetCurrentStopPrice, RatchetCajeroTargetTicks, ratchetCajeroTpPrice));
+                    }
+                    else
+                    {
+                        Print(string.Format("{0} - [CASCADA_VEGA v{1} | MODO 3 CONTRATOS (ESCUADRÓN COMPLETO)] Stop Broker: {2:F2}",
+                            Time[0], STRATEGY_VERSION, ratchetCurrentStopPrice));
+                    }
+                }
+
                 EnterShort(activeTradeContracts, signalName);
             }
+        }
+
+        // =========================================================================
+        // HELPERS v9.0 PARA AS 3 RATCHET (STOP REAL BROKER, CAJERO Y BE GLOBAL)
+        // =========================================================================
+        private bool UpdateRatchetBrokerStop(MarketPosition pos, string signalName)
+        {
+            if (ratchetCurrentStopPrice <= 0) return false;
+
+            if (pos == MarketPosition.Long)
+            {
+                if (Close[0] <= ratchetCurrentStopPrice)
+                {
+                    ExitLong(Position.Quantity, "Exit_Ratchet_SlReal", signalName);
+                    ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
+                    ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
+                    Print(string.Format("{0} - [CASCADA_VEGA v{1} | STOP REAL EJECUTADO LONG] Cierre ({2:F2}) <= Stop Activo ({3:F2}).",
+                        Time[0], STRATEGY_VERSION, Close[0], ratchetCurrentStopPrice));
+                    return true;
+                }
+                if (RatchetUseBrokerStopOrder)
+                {
+                    SetStopLoss(signalName, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                }
+            }
+            else if (pos == MarketPosition.Short)
+            {
+                if (Close[0] >= ratchetCurrentStopPrice)
+                {
+                    ExitShort(Position.Quantity, "Exit_Ratchet_SlReal", signalName);
+                    ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
+                    ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
+                    Print(string.Format("{0} - [CASCADA_VEGA v{1} | STOP REAL EJECUTADO SHORT] Cierre ({2:F2}) >= Stop Activo ({3:F2}).",
+                        Time[0], STRATEGY_VERSION, Close[0], ratchetCurrentStopPrice));
+                    return true;
+                }
+                if (RatchetUseBrokerStopOrder)
+                {
+                    SetStopLoss(signalName, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                }
+            }
+            return false;
+        }
+
+        private bool ActivateRatchetGlobalBreakEven(MarketPosition pos, double entryPrice, double c1GainTicks, int remainingQty, string signalName)
+        {
+            if (!RatchetGlobalBeEnabled || ratchetGlobalBeActivated || remainingQty <= 0)
+                return false;
+
+            ratchetGlobalBeActivated = true;
+
+            // Colchón de respiro detrás de la entrada que mantiene el trade completo en >= ~$0 netos
+            double netC1Ticks = Math.Max(0.0, c1GainTicks - RatchetBeCommissionBufferTicks);
+            int cushionTicks = Math.Min(RatchetBeMaxCushionTicks, (int)Math.Floor(netC1Ticks / remainingQty));
+            double newBeSlPrice = (pos == MarketPosition.Long)
+                ? Instrument.MasterInstrument.RoundToTickSize(entryPrice - (cushionTicks * TickSize))
+                : Instrument.MasterInstrument.RoundToTickSize(entryPrice + (cushionTicks * TickSize));
+
+            bool improved = (pos == MarketPosition.Long)
+                ? (newBeSlPrice > ratchetCurrentStopPrice)
+                : (newBeSlPrice < ratchetCurrentStopPrice);
+
+            if (improved)
+            {
+                ratchetCurrentStopPrice = newBeSlPrice;
+                Print(string.Format("{0} - [CASCADA_VEGA v{1} | BREAK-EVEN GLOBAL CON COLCHÓN ACTIVADO] C1 cobró +{2:F1}tk | Restan {3} cto(s) -> SL movido a {4:F2} (Colchón: {5}tk detrás de entrada {6:F2} = Riesgo neto $0).",
+                    Time[0], STRATEGY_VERSION, c1GainTicks, remainingQty, ratchetCurrentStopPrice, cushionTicks, entryPrice));
+                return UpdateRatchetBrokerStop(pos, signalName);
+            }
+            return false;
+        }
+
+        private bool SyncRatchetCajeroAndOrders(MarketPosition pos, double entryPrice, int currentQty, string signalName)
+        {
+            if (!ratchetC1Exited && ratchetEntryQty <= 2)
+            {
+                if (currentQty < ratchetEntryQty)
+                {
+                    // El Cajero (C1 Limit) se llenó intra-vela
+                    ratchetC1Exited = true;
+                    activeTradeContracts = currentQty;
+                    Print(string.Format("{0} - [CASCADA_VEGA v{1} | EL CAJERO COBRÓ C1 LIMIT] Target +{2}tk ejecutado @ {3:F2}. Contrato(s) restante(s): {4}.",
+                        Time[0], STRATEGY_VERSION, RatchetCajeroTargetTicks, ratchetCajeroTpPrice, currentQty));
+                    if (ActivateRatchetGlobalBreakEven(pos, entryPrice, RatchetCajeroTargetTicks, currentQty, signalName))
+                        return true;
+                }
+                else
+                {
+                    // Mantener viva la orden Limit de El Cajero en cada barra
+                    if (pos == MarketPosition.Long)
+                        ExitLongLimit(1, ratchetCajeroTpPrice, "Exit_Ratchet_C1_Cajero", signalName);
+                    else if (pos == MarketPosition.Short)
+                        ExitShortLimit(1, ratchetCajeroTpPrice, "Exit_Ratchet_C1_Cajero", signalName);
+                }
+            }
+            return false;
         }
 
         private void ManageDynamicExits()
@@ -2302,7 +2465,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // 4. CERO AUTODISPARO: No evalúa el Low[0] de la vela donde se armó; solo evalúa retrocesos
                 //    en velas posteriores o si el precio de cierre Close[0] perfora la tranca.
                 // =========================================================================
-                if (UseDailyManagement && UseTrancaUniversal)
+                if (UseDailyManagement && UseTrancaUniversal && !(currentAce == AceType.As3_Ratchet && ratchetEntryQty <= 2))
                 {
                     double nextMilestone = 0.0;
                     int nextTierTarget = 0;
@@ -2399,13 +2562,18 @@ namespace NinjaTrader.NinjaScript.Strategies
                                     {
                                         ratchetC1Exited = true;
                                         ExitLong(1, "Exit_Ratchet_C1_Tranca", exitSignal);
+                                        int remainingAfterC1 = Math.Max(0, currentQty - 1);
+                                        activeTradeContracts = remainingAfterC1;
+                                        double c1GainTicks = Math.Max(1.0, (Close[0] - entryPrice) / TickSize);
                                         double actualGain = (Close[0] - entryPrice) * (1 * Instrument.MasterInstrument.PointValue);
                                         Print(string.Format("****************************************************************************************\n" +
-                                                            "{0} - [CASCADA_VEGA v8.3 | CONTRATO 1 CAJERO COBRADO EN TRANCA]\n" +
-                                                            "¡PUM, ADIÓS! Sprint Bonus alcanzado en {1:F2}. Ganancia de Contrato 1 (+${2:F2} USD) sellada en el banco.\n" +
-                                                            "Contratos restantes continúan surfeando con Pisos de Cemento estructurales.\n" +
+                                                            "{0} - [CASCADA_VEGA v{1} | CONTRATO 1 CAJERO COBRADO EN TRANCA]\n" +
+                                                            "¡PUM, ADIÓS! Sprint Bonus alcanzado en {2:F2}. Ganancia de Contrato 1 (+${3:F2} USD) sellada en el banco.\n" +
+                                                            "Contratos restantes ({4}) continúan surfeando con Pisos de Cemento estructurales.\n" +
                                                             "****************************************************************************************",
-                                            Time[0], Close[0], actualGain));
+                                            Time[0], STRATEGY_VERSION, Close[0], actualGain, remainingAfterC1));
+                                        if (ActivateRatchetGlobalBreakEven(MarketPosition.Long, entryPrice, c1GainTicks, remainingAfterC1, exitSignal))
+                                            return;
                                     }
                                     else if (currentAce == AceType.As3_Ratchet && activeTradeContracts >= 2 && ratchetC1Exited)
                                     {
@@ -2439,14 +2607,18 @@ namespace NinjaTrader.NinjaScript.Strategies
                                         {
                                             ratchetC1Exited = true;
                                             ExitLong(1, "Exit_Ratchet_C1_Tranca", exitSignal);
-                                            activeTradeContracts = Math.Max(0, activeTradeContracts - 1);
+                                            int remainingAfterC1 = Math.Max(0, currentQty - 1);
+                                            activeTradeContracts = remainingAfterC1;
+                                            double c1GainTicks = Math.Max(1.0, (Close[0] - entryPrice) / TickSize);
                                             double actualGain = (Close[0] - entryPrice) * (1 * Instrument.MasterInstrument.PointValue);
                                             Print(string.Format("****************************************************************************************\n" +
-                                                                "{0} - [CASCADA_VEGA v8.3 | CONTRATO 1 CAJERO COBRADO EN TRANCA POR RETROCESO]\n" +
-                                                                "Tranca de Adamantium tocó retroceso en {1:F2}. Contrato 1 liquidado con ganancia (+${2:F2} USD).\n" +
-                                                                "Contratos restantes ({3}) continúan surfeando hacia Pisos de Cemento estructurales.\n" +
+                                                                "{0} - [CASCADA_VEGA v{1} | CONTRATO 1 CAJERO COBRADO EN TRANCA POR RETROCESO]\n" +
+                                                                "Tranca de Adamantium tocó retroceso en {2:F2}. Contrato 1 liquidado con ganancia (+${3:F2} USD).\n" +
+                                                                "Contratos restantes ({4}) continúan surfeando hacia Pisos de Cemento estructurales.\n" +
                                                                 "****************************************************************************************",
-                                                Time[0], Close[0], actualGain, activeTradeContracts));
+                                                Time[0], STRATEGY_VERSION, Close[0], actualGain, remainingAfterC1));
+                                            if (ActivateRatchetGlobalBreakEven(MarketPosition.Long, entryPrice, c1GainTicks, remainingAfterC1, exitSignal))
+                                                return;
                                         }
                                         // Si ratchetC1Exited ya es true, los contratos restantes NUNCA son liquidados por la Tranca de Retroceso
                                     }
@@ -2536,9 +2708,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                             Time[0], ema200[0], keltnerBig.Lower[0], Close[0]));
                     }
                 }
-                // --- AS 3: RATCHET v3.0 (SWING SURFER DE EXPANSIÓN MULTICONTRATO - PISOS DE CEMENTO) ---
+                // --- AS 3: RATCHET v9.0 (SWING SURFER 1/2/3 CONTRATOS - PISOS DE CEMENTO + BE GLOBAL) ---
                 else if (currentAce == AceType.As3_Ratchet)
                 {
+                    if (SyncRatchetCajeroAndOrders(MarketPosition.Long, entryPrice, currentQty, "Ratchet_Long"))
+                        return;
+
                     double midline = keltnerBig.Midline[0];
                     double upperSmall = keltnerSmall.Upper[0];
                     double upperBig = keltnerBig.Upper[0];
@@ -2597,37 +2772,36 @@ namespace NinjaTrader.NinjaScript.Strategies
                     }
 
                     // 1.1 LIQUIDACIÓN CONTRATO 2: EL FRANCOTIRADOR (Upper 3.5 + Offset ticks)
-                    // Aplica cuando la posición tiene al menos 2 contratos activos y C2 aún no ha salido
-                    if (activeTradeContracts >= 2 && !ratchetC2Exited)
+                    // En modo 1 contrato (Cajero Solitario), NO liquida por Banda 3.5; espera a su TP Cajero.
+                    // En modo 2 contratos, liquida el contrato restante; en modo 3 contratos, liquida 1 y deja C3 Astronauta.
+                    if (ratchetEntryQty >= 2 && !ratchetC2Exited)
                     {
                         double targetC2Price = upperBig + (RatchetC2UpperBigOffsetTicks * TickSize);
                         if (Close[0] >= targetC2Price || High[0] >= targetC2Price)
                         {
-                            ratchetC2Exited = true;
-                            ExitLong(1, "Exit_Ratchet_C2_Upper35", "Ratchet_Long");
-                            activeTradeContracts = Math.Max(0, activeTradeContracts - 1);
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | CONTRATO 2 FRANCOTIRADOR LIQUIDADO] 1 contrato cobrado en el techo de Upper 3.5 (+{1}tk) @ ~{2:F2}. Queda el Contrato 3 (Astronauta) en órbita.",
-                                Time[0], RatchetC2UpperBigOffsetTicks, targetC2Price));
-                        }
-                    }
-                    // En modo Monocontrato (1 contrato por desescalado de cuenta o manual v8.2): Liquidar inmediatamente al tocar Banda 3.5
-                    else if (activeTradeContracts == 1 && !ratchetC2Exited)
-                    {
-                        double targetC2Price = upperBig + (RatchetC2UpperBigOffsetTicks * TickSize);
-                        if (Close[0] >= targetC2Price || High[0] >= targetC2Price)
-                        {
-                            ratchetC2Exited = true;
-                            ExitLong(currentQty, "Exit_Ratchet_C2_Upper35", "");
-                            activeTradeContracts = 0;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | MONOCONTRATO LIQUIDADO EN BANDA 3.5] Contrato único cobrado en el techo de Upper 3.5 (+{1}tk) @ ~{2:F2}. ¡Ganancia en el banco sin flotar!",
-                                Time[0], RatchetC2UpperBigOffsetTicks, targetC2Price));
-                            return;
+                            if (currentQty >= 2)
+                            {
+                                ratchetC2Exited = true;
+                                ExitLong(1, "Exit_Ratchet_C2_Upper35", "Ratchet_Long");
+                                activeTradeContracts = Math.Max(0, currentQty - 1);
+                                Print(string.Format("{0} - [CASCADA_VEGA v{1} | CONTRATO 2 FRANCOTIRADOR LIQUIDADO] 1 contrato cobrado en el techo de Upper 3.5 (+{2}tk) @ ~{3:F2}. Queda el Contrato 3 (Astronauta) en órbita.",
+                                    Time[0], STRATEGY_VERSION, RatchetC2UpperBigOffsetTicks, targetC2Price));
+                            }
+                            else if (currentQty == 1)
+                            {
+                                ratchetC2Exited = true;
+                                ExitLong(1, "Exit_Ratchet_C2_Upper35", "Ratchet_Long");
+                                activeTradeContracts = 0;
+                                Print(string.Format("{0} - [CASCADA_VEGA v{1} | CONTRATO 2 LIQUIDADO EN BANDA 3.5] Último contrato cobrado en el techo de Upper 3.5 (+{2}tk) @ ~{3:F2}. ¡Ganancia en el banco sin flotar!",
+                                    Time[0], STRATEGY_VERSION, RatchetC2UpperBigOffsetTicks, targetC2Price));
+                                return;
+                            }
                         }
                     }
 
-                    // FASE 4: MODO AHOGO CEÑIDO / CLÍMAX PARABÓLICO (>= RatchetChokeOutsideTicks por fuera de Upper 3.5)
+                    // FASE 4: MODO AHOGO CEÑIDO / CLÍMAX PARABÓLICO (Exclusivo Modo 3 Contratos: Astronauta)
                     double ticksAfueraUpperBig = (Close[0] - upperBig) / TickSize;
-                    if (!ratchetChokeActive && ticksAfueraUpperBig >= RatchetChokeOutsideTicks)
+                    if (ratchetEntryQty >= 3 && !ratchetChokeActive && ticksAfueraUpperBig >= RatchetChokeOutsideTicks)
                     {
                         ratchetChokeActive = true;
                         Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FASE 4 MODO AHOGO ACTIVADO] Superó {1:F1} ticks fuera de Upper 3.5 ({2:F2}). Trailing ceñido a {3} ticks del High activado.",
@@ -2782,17 +2956,20 @@ namespace NinjaTrader.NinjaScript.Strategies
                             return;
                         }
                     }
-                    // E) Piso 0: Stop Loss inicial bajo el Swing Low con tope estricto de seguridad (RatchetMaxSlTicks v7.0)
+                    // E) Piso 0: Stop Loss inicial o Break-Even Global con Colchón tras cobrar C1 (v9.0)
                     else
                     {
-                        double effectiveInitialSl = Math.Max(ratchetInitialSlPrice, entryPrice - (RatchetMaxSlTicks * TickSize));
+                        double effectiveInitialSl = (ratchetCurrentStopPrice > 0) ? ratchetCurrentStopPrice : Math.Max(ratchetInitialSlPrice, entryPrice - (RatchetMaxSlTicks * TickSize));
                         if (Close[0] <= effectiveInitialSl || Low[0] <= effectiveInitialSl)
                         {
-                            ExitLong(currentQty, "Exit_Ratchet_SlInicial", "");
-                            ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
-                            ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SL INICIAL EJECUTADO] Precio perforó SL protector ({1:F2} | Tope máx {2}tk). Salida de seguridad controlada. Cuarentena de {3} barras activada hasta barra {4}.",
-                                Time[0], effectiveInitialSl, RatchetMaxSlTicks, RatchetLossCooldownBars, ratchetLongCooldownUntilBar));
+                            ExitLong(currentQty, "Exit_Ratchet_SlInicial", "Ratchet_Long");
+                            if (!ratchetGlobalBeActivated)
+                            {
+                                ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
+                                ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
+                            }
+                            Print(string.Format("{0} - [CASCADA_VEGA v{1} | {2} EJECUTADO] Precio perforó SL ({3:F2}). Salida de seguridad controlada.",
+                                Time[0], STRATEGY_VERSION, ratchetGlobalBeActivated ? "BE GLOBAL" : "SL INICIAL", effectiveInitialSl));
                             return;
                         }
                     }
@@ -3013,7 +3190,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // 4. CERO AUTODISPARO: No evalúa el High[0] de la vela donde se armó; solo evalúa retrocesos
                 //    en velas posteriores o si el precio de cierre Close[0] perfora la tranca hacia arriba.
                 // =========================================================================
-                if (UseDailyManagement && UseTrancaUniversal)
+                if (UseDailyManagement && UseTrancaUniversal && !(currentAce == AceType.As3_Ratchet && ratchetEntryQty <= 2))
                 {
                     double nextMilestone = 0.0;
                     int nextTierTarget = 0;
@@ -3110,13 +3287,18 @@ namespace NinjaTrader.NinjaScript.Strategies
                                     {
                                         ratchetC1Exited = true;
                                         ExitShort(1, "Exit_Ratchet_C1_Tranca", "Ratchet_Short");
-                                        double actualGain = (entryPrice - Close[0]) * dollarsPerPoint;
+                                        int remainingAfterC1 = Math.Max(0, currentQty - 1);
+                                        activeTradeContracts = remainingAfterC1;
+                                        double c1GainTicks = Math.Max(1.0, (entryPrice - Close[0]) / TickSize);
+                                        double actualGain = (entryPrice - Close[0]) * (1 * Instrument.MasterInstrument.PointValue);
                                         Print(string.Format("****************************************************************************************\n" +
-                                                            "{0} - [CASCADA_VEGA v8.3 | CONTRATO 1 CAJERO COBRADO EN TRANCA SHORT]\n" +
-                                                            "¡PUM, ADIÓS! Sprint Bonus alcanzado en {1:F2}. Ganancia de Contrato 1 (+${2:F2} USD) sellada en el banco.\n" +
-                                                            "Quedan {3} contratos en juego cayendo hacia Techos de Cemento. ¡Riesgo CERO!\n" +
+                                                            "{0} - [CASCADA_VEGA v{1} | CONTRATO 1 CAJERO COBRADO EN TRANCA SHORT]\n" +
+                                                            "¡PUM, ADIÓS! Sprint Bonus alcanzado en {2:F2}. Ganancia de Contrato 1 (+${3:F2} USD) sellada en el banco.\n" +
+                                                            "Quedan {4} contratos en juego cayendo hacia Techos de Cemento.\n" +
                                                             "****************************************************************************************",
-                                            Time[0], Close[0], actualGain, activeTradeContracts - 1));
+                                            Time[0], STRATEGY_VERSION, Close[0], actualGain, remainingAfterC1));
+                                        if (ActivateRatchetGlobalBreakEven(MarketPosition.Short, entryPrice, c1GainTicks, remainingAfterC1, "Ratchet_Short"))
+                                            return;
                                     }
                                     else if (currentAce == AceType.As3_Ratchet && activeTradeContracts >= 2 && ratchetC1Exited)
                                     {
@@ -3150,14 +3332,18 @@ namespace NinjaTrader.NinjaScript.Strategies
                                         {
                                             ratchetC1Exited = true;
                                             ExitShort(1, "Exit_Ratchet_C1_Tranca", exitSignal);
-                                            activeTradeContracts = Math.Max(0, activeTradeContracts - 1);
-                                            double actualGain = (entryPrice - Close[0]) * dollarsPerPoint;
+                                            int remainingAfterC1 = Math.Max(0, currentQty - 1);
+                                            activeTradeContracts = remainingAfterC1;
+                                            double c1GainTicks = Math.Max(1.0, (entryPrice - Close[0]) / TickSize);
+                                            double actualGain = (entryPrice - Close[0]) * (1 * Instrument.MasterInstrument.PointValue);
                                             Print(string.Format("****************************************************************************************\n" +
-                                                                "{0} - [CASCADA_VEGA v8.3 | CONTRATO 1 CAJERO COBRADO EN TRANCA POR RETROCESO SHORT]\n" +
-                                                                "Tranca de Adamantium tocó retroceso en {1:F2}. Contrato 1 liquidado con ganancia (+${2:F2} USD).\n" +
-                                                                "Contratos restantes ({3}) continúan surfeando hacia Techos de Cemento estructurales.\n" +
+                                                                "{0} - [CASCADA_VEGA v{1} | CONTRATO 1 CAJERO COBRADO EN TRANCA POR RETROCESO SHORT]\n" +
+                                                                "Tranca de Adamantium tocó retroceso en {2:F2}. Contrato 1 liquidado con ganancia (+${3:F2} USD).\n" +
+                                                                "Contratos restantes ({4}) continúan surfeando hacia Techos de Cemento estructurales.\n" +
                                                                 "****************************************************************************************",
-                                                Time[0], Close[0], actualGain, activeTradeContracts));
+                                                Time[0], STRATEGY_VERSION, Close[0], actualGain, remainingAfterC1));
+                                            if (ActivateRatchetGlobalBreakEven(MarketPosition.Short, entryPrice, c1GainTicks, remainingAfterC1, exitSignal))
+                                                return;
                                         }
                                         // Si ratchetC1Exited ya es true, los contratos restantes NUNCA son liquidados por la Tranca de Retroceso
                                     }
@@ -3247,9 +3433,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                             Time[0], ema200[0], keltnerBig.Upper[0], Close[0]));
                     }
                 }
-                // --- AS 3: RATCHET v7.0 (SWING SURFER DE EXPANSIÓN MULTICONTRATO - TECHOS DE CEMENTO EN CORTOS) ---
+                // --- AS 3: RATCHET v9.0 (SWING SURFER 1/2/3 CONTRATOS - TECHOS DE CEMENTO + BE GLOBAL) ---
                 else if (currentAce == AceType.As3_Ratchet)
                 {
+                    if (SyncRatchetCajeroAndOrders(MarketPosition.Short, entryPrice, currentQty, "Ratchet_Short"))
+                        return;
+
                     double midline = keltnerBig.Midline[0];
                     double lowerSmall = keltnerSmall.Lower[0];
                     double lowerBig = keltnerBig.Lower[0];
@@ -3308,37 +3497,36 @@ namespace NinjaTrader.NinjaScript.Strategies
                     }
 
                     // 1.1 LIQUIDACIÓN CONTRATO 2: EL FRANCOTIRADOR (Lower 3.5 - Offset ticks)
-                    // Aplica cuando la posición tiene al menos 2 contratos activos y C2 aún no ha salido
-                    if (activeTradeContracts >= 2 && !ratchetC2Exited)
+                    // En modo 1 contrato (Cajero Solitario), NO liquida por Banda 3.5; espera a su TP Cajero.
+                    // En modo 2 contratos, liquida el contrato restante; en modo 3 contratos, liquida 1 y deja C3 Astronauta.
+                    if (ratchetEntryQty >= 2 && !ratchetC2Exited)
                     {
                         double targetC2Price = lowerBig - (RatchetC2UpperBigOffsetTicks * TickSize);
                         if (Close[0] <= targetC2Price || Low[0] <= targetC2Price)
                         {
-                            ratchetC2Exited = true;
-                            ExitShort(1, "Exit_Ratchet_C2_Lower35", "Ratchet_Short");
-                            activeTradeContracts = Math.Max(0, activeTradeContracts - 1);
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | CONTRATO 2 FRANCOTIRADOR LIQUIDADO] 1 contrato cobrado en el suelo de Lower 3.5 (-{1}tk) @ ~{2:F2}. Queda el Contrato 3 (Astronauta) en el abismo.",
-                                Time[0], RatchetC2UpperBigOffsetTicks, targetC2Price));
-                        }
-                    }
-                    // En modo Monocontrato (1 contrato por desescalado de cuenta o manual v8.2): Liquidar inmediatamente al tocar Banda 3.5
-                    else if (activeTradeContracts == 1 && !ratchetC2Exited)
-                    {
-                        double targetC2Price = lowerBig - (RatchetC2UpperBigOffsetTicks * TickSize);
-                        if (Close[0] <= targetC2Price || Low[0] <= targetC2Price)
-                        {
-                            ratchetC2Exited = true;
-                            ExitShort(currentQty, "Exit_Ratchet_C2_Lower35", "");
-                            activeTradeContracts = 0;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | MONOCONTRATO LIQUIDADO EN BANDA 3.5] Contrato único cobrado en el suelo de Lower 3.5 (-{1}tk) @ ~{2:F2}. ¡Ganancia en el banco sin flotar!",
-                                Time[0], RatchetC2UpperBigOffsetTicks, targetC2Price));
-                            return;
+                            if (currentQty >= 2)
+                            {
+                                ratchetC2Exited = true;
+                                ExitShort(1, "Exit_Ratchet_C2_Lower35", "Ratchet_Short");
+                                activeTradeContracts = Math.Max(0, currentQty - 1);
+                                Print(string.Format("{0} - [CASCADA_VEGA v{1} | CONTRATO 2 FRANCOTIRADOR LIQUIDADO] 1 contrato cobrado en el suelo de Lower 3.5 (-{2}tk) @ ~{3:F2}. Queda el Contrato 3 (Astronauta) en el abismo.",
+                                    Time[0], STRATEGY_VERSION, RatchetC2UpperBigOffsetTicks, targetC2Price));
+                            }
+                            else if (currentQty == 1)
+                            {
+                                ratchetC2Exited = true;
+                                ExitShort(1, "Exit_Ratchet_C2_Lower35", "Ratchet_Short");
+                                activeTradeContracts = 0;
+                                Print(string.Format("{0} - [CASCADA_VEGA v{1} | CONTRATO 2 LIQUIDADO EN BANDA 3.5] Último contrato cobrado en el suelo de Lower 3.5 (-{2}tk) @ ~{3:F2}. ¡Ganancia en el banco sin flotar!",
+                                    Time[0], STRATEGY_VERSION, RatchetC2UpperBigOffsetTicks, targetC2Price));
+                                return;
+                            }
                         }
                     }
 
-                    // FASE 4: MODO AHOGO CEÑIDO / CLÍMAX PARABÓLICO (>= RatchetChokeOutsideTicks por fuera de Lower 3.5)
+                    // FASE 4: MODO AHOGO CEÑIDO / CLÍMAX PARABÓLICO (Exclusivo Modo 3 Contratos: Astronauta)
                     double ticksAfueraLowerBig = (lowerBig - Close[0]) / TickSize;
-                    if (!ratchetChokeActive && ticksAfueraLowerBig >= RatchetChokeOutsideTicks)
+                    if (ratchetEntryQty >= 3 && !ratchetChokeActive && ticksAfueraLowerBig >= RatchetChokeOutsideTicks)
                     {
                         ratchetChokeActive = true;
                         Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FASE 4 MODO AHOGO CORTOS ACTIVADO] Superó {1:F1} ticks fuera de Lower 3.5 ({2:F2}). Trailing ceñido a {3} ticks del Low activado.",
@@ -3501,17 +3689,20 @@ namespace NinjaTrader.NinjaScript.Strategies
                             return;
                         }
                     }
-                    // E) Si no ha conquistado ningún techo (Fase 0): Salida por SL Inicial fijo sobre el Swing High con tope estricto de seguridad (RatchetMaxSlTicks v7.0)
+                    // E) Si no ha conquistado ningún techo (Fase 0): Stop Loss inicial o Break-Even Global con Colchón tras cobrar C1 (v9.0)
                     else
                     {
-                        double effectiveInitialSl = Math.Min(ratchetInitialSlPrice, entryPrice + (RatchetMaxSlTicks * TickSize));
+                        double effectiveInitialSl = (ratchetCurrentStopPrice > 0) ? ratchetCurrentStopPrice : Math.Min(ratchetInitialSlPrice, entryPrice + (RatchetMaxSlTicks * TickSize));
                         if (Close[0] >= effectiveInitialSl || High[0] >= effectiveInitialSl)
                         {
-                            ExitShort(currentQty, "Exit_Ratchet_SlInicial", "");
-                            ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
-                            ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SL INICIAL EJECUTADO SHORT] Precio perforó SL protector ({1:F2} | Tope máx {2}tk). Salida de seguridad controlada. Cuarentena de {3} barras activada hasta barra {4}.",
-                                Time[0], effectiveInitialSl, RatchetMaxSlTicks, RatchetLossCooldownBars, ratchetShortCooldownUntilBar));
+                            ExitShort(currentQty, "Exit_Ratchet_SlInicial", "Ratchet_Short");
+                            if (!ratchetGlobalBeActivated)
+                            {
+                                ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
+                                ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
+                            }
+                            Print(string.Format("{0} - [CASCADA_VEGA v{1} | {2} EJECUTADO SHORT] Precio perforó SL ({3:F2}). Salida de seguridad controlada.",
+                                Time[0], STRATEGY_VERSION, ratchetGlobalBeActivated ? "BE GLOBAL" : "SL INICIAL", effectiveInitialSl));
                             return;
                         }
                     }
@@ -3747,6 +3938,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             ratchetC1Exited = false;
             ratchetC2Exited = false;
             ratchetStartingZone = 0;
+            ratchetEntryQty = 0;
+            ratchetCajeroTpPrice = 0.0;
+            ratchetCurrentStopPrice = 0.0;
+            ratchetGlobalBeActivated = false;
 
             cascadaC1Achieved = false;
             cascadaC2Achieved = false;
@@ -3860,6 +4055,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                                     trade.Exit.Time, netProfit, effectiveBigWinThreshold));
                             }
                         }
+                    }
+
+                    if (trade.Entry != null && trade.Entry.Name.IndexOf("Ratchet", StringComparison.OrdinalIgnoreCase) >= 0 && netProfit < 0)
+                    {
+                        // Si el Stop Real Broker cerró intra-vela en pérdida antes de OnBarUpdate, aseguramos el enfriamiento de 40 barras
+                        ratchetLongCooldownUntilBar = Math.Max(ratchetLongCooldownUntilBar, CurrentBar + RatchetLossCooldownBars);
+                        ratchetShortCooldownUntilBar = Math.Max(ratchetShortCooldownUntilBar, CurrentBar + RatchetLossCooldownBars);
                     }
 
                     Print(string.Format("{0} - [PAS | CONTRATO CERRADO] Salida: {1} | PnL Contrato: {2:C2} | PnL Diario Acumulado: {3:C2}",
@@ -4112,7 +4314,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "Número de Contratos", Description = "Cantidad total de contratos a operar (3 para escuadrón completo C1 Cajero + C2 Francotirador + C3 Astronauta)", GroupName = "02. Gestión de Posición", Order = 1)]
+        [Display(Name = "Número de Contratos", Description = "Selector v9.0: 1 = Cajero Solitario (arranque seguro en vivo) | 2 = Cajero + Banda 3.5 | 3 = Escuadrón Completo (Cajero + 3.5 + Astronauta)", GroupName = "02. Gestión de Posición", Order = 1)]
         public int Contracts { get; set; }
 
         [NinjaScriptProperty]
@@ -4503,7 +4705,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(-1.0, 1.0)]
-        [Display(Name = "19. Umbral Mínimo Pendiente EMA200", Description = "Filtro B2: Umbral mínimo de pendiente normalizada de la EMA 200 (>= +0.025 para Largos, <= -0.025 para Cortos por defecto v8.3). Exige inclinación macro real y descarta mercados en coma horizontal.", GroupName = RATCHET_GROUP_NAME, Order = 22)]
+        [Display(Name = "19. Umbral Mínimo Pendiente EMA200", Description = "Filtro B2: Umbral mínimo de pendiente normalizada de la EMA 200 (>= +0.04 para Largos, <= -0.04 para Cortos por defecto v9.0). Descarta entradas en coma horizontal como las de 0.025.", GroupName = RATCHET_GROUP_NAME, Order = 22)]
         public double RatchetEmaMinSlopeThreshold { get; set; }
 
         [NinjaScriptProperty]
@@ -4518,6 +4720,29 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "22. Exigir Entrada Antes de Línea Media (Solo Descuento)", Description = "Si es True (por defecto), prohíbe compras por encima de la Línea Media y ventas por debajo de ella, asegurando operar siempre con descuento institucional y eliminando trampas de liquidez (v8.3)", GroupName = RATCHET_GROUP_NAME, Order = 25)]
         public bool RatchetRequireOriginZoneOnly { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(6, 50)]
+        [Display(Name = "23. Meta El Cajero 1-2 Contratos (Ticks)", Description = "Objetivo TP Limit exacto para El Cajero cuando se opera con 1 o 2 contratos (18 ticks = +$22.50 USD MES / +$225 ES por defecto v9.0). En 1 contrato cierra el 100%; en 2 contratos libera al 2do hacia Banda 3.5.", GroupName = RATCHET_GROUP_NAME, Order = 26)]
+        public int RatchetCajeroTargetTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "24. Activar Break-Even Global tras C1", Description = "v9.0: Al cobrar C1 (El Cajero), mueve automáticamente el SL de los contratos restantes (C2/C3) al nivel donde el trade completo no pierde dinero (~$0 o verde), manteniendo colchón de aire.", GroupName = RATCHET_GROUP_NAME, Order = 27)]
+        public bool RatchetGlobalBeEnabled { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 10)]
+        [Display(Name = "25. Reserva Comisiones BE Global (Ticks)", Description = "Ticks reservados de la ganancia de C1 para cubrir comisiones al calcular el Break-Even Global (por defecto: 3 ticks = $3.75 USD MES)", GroupName = RATCHET_GROUP_NAME, Order = 28)]
+        public int RatchetBeCommissionBufferTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 24)]
+        [Display(Name = "26. Colchón Máximo Respiro BE Global (Ticks)", Description = "Máximo de ticks detrás de la entrada permitido al SL en Break-Even Global (por defecto: 10 ticks en modo 2 contratos / escalado automático en 3 contratos)", GroupName = RATCHET_GROUP_NAME, Order = 29)]
+        public int RatchetBeMaxCushionTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "27. Orden Stop Loss Real en Broker (v9.0)", Description = "v9.0: Coloca una orden Stop Loss física real en el broker (SetStopLoss) desde la entrada para evitar deslizamientos intra-vela como los cierres OnBarClose.", GroupName = RATCHET_GROUP_NAME, Order = 30)]
+        public bool RatchetUseBrokerStopOrder { get; set; }
         #endregion
 
         [NinjaScriptProperty]
