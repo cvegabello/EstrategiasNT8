@@ -7,11 +7,10 @@ La **Versión 9.0** de [Tick610_CascadaVegaES.cs](file:///c:/Users/carlo/Documen
 ## 1. Selector de Contratos (`Contracts = 1` por defecto)
 
 * **Modo `1` Contrato ("El Cajero Solitario" — Defecto v9.0):**
-  * Entra con `1` contrato y coloca una orden **TP Limit real** de **El Cajero** (`RatchetCajeroTargetTicks = 18` ticks = `+$22.50 USD` brutos en MES / `+$225` en ES).
-  * No intenta liquidar por Banda 3.5; su única misión es cobrar rápido como Cajero, protegido por Stop Real, Aborto en Cuna, Swing Prematuro, Asfixia y Pisos/Techos de Cemento.
+  * Entra con `1` contrato (`_C1`) con par OCO nativo de NinjaTrader (`SetStopLoss` + `SetProfitTarget` en `RatchetCajeroTargetTicks = 18` ticks = `+$22.50 USD` brutos en MES / `+$225` en ES) y cierra el 100%, sin advertencias de órdenes ni liquidación en Banda 3.5.
 * **Modo `2` Contratos ("Cajero + Banda 3.5" — Fase Intermedia):**
-  * **C1:** Sale con TP Limit de El Cajero (`+18` ticks).
-  * **C2:** Corre protegido por Pisos/Techos de Cemento y liquida al tocar la **Banda Externa 3.5** (`Exit_Ratchet_C2_Upper35` / `Lower35`).
+  * **Pierna C1 (`_C1`):** Par OCO nativo (`SetStopLoss` + `SetProfitTarget` a `+18` ticks).
+  * **Pierna C2 (`_C2`):** Corre protegido con `SetStopLoss` + Pisos/Techos de Cemento y liquida al tocar la **Banda Externa 3.5** (`Exit_Ratchet_C2_Upper35` / `Lower35`).
 * **Modo `3` Contratos ("Escuadrón Completo"):**
   * **C1:** Sale vía **Tranca Universal de Adamantium**.
   * **C2:** Liquida en **Banda Externa 3.5**.
