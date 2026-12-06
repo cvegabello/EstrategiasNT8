@@ -167,7 +167,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double currentDailyFloor = -800.0; // Piso de pérdida en vivo (Calibrado a -$800 ES / -$80 MES)
         private int currentDailyTier = 0;          // 0 = Base (-$800), 1 = Piso 1 (+$300), 2 = Piso 2 (+$550), 3 = Trailing Infinito
         private double peakDailyClosedPnL = 0.0;   // Máximo PnL diario cerrado para arrastre del Trailing Infinito
-        private int activeTradeContracts = 1;      // Contratos asignados dinámicamente según el margen del piso (v9.0: 1 por defecto)
+        private int activeTradeContracts = 2;      // Contratos asignados dinámicamente según el margen del piso (v9.0: 2 por defecto)
 
         // === TRANCA DE ADAMANTIUM (GARRAS DE WOLVERINE & FILTRO ANTI-ASFIXIA) ===
         private bool   trancaActive = false;         // Bandera: ¿Se activó la tranca de adamantium en este trade?
@@ -242,8 +242,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 StopEntriesTime                             = 154500; // 03:45 PM EST (Bloqueo de nuevas entradas)
                 ForceCloseTime                              = 160000; // 04:00 PM EST (Liquidación obligatoria)
 
-                // Gestión de Contratos del Escuadrón (v9.0: 1 contrato por defecto para arranque seguro en vivo)
-                Contracts                                   = 1;      // 1 = Cajero Solitario | 2 = Cajero + Banda 3.5 | 3 = Escuadrón Completo (Cajero + 3.5 + Astronauta)
+                // Gestión de Contratos del Escuadrón (v9.0: 2 contratos por defecto: Cajero C1 + Banda 3.5 C2)
+                Contracts                                   = 2;      // 1 = Cajero Solitario | 2 = Cajero + Banda 3.5 | 3 = Escuadrón Completo (Cajero + 3.5 + Astronauta)
 
                 // Parámetros de Indicadores
                 TemaPeriod                                  = 9;
@@ -294,7 +294,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RatchetCunaMaxBars                          = 4;      // Ventana máxima de barras para evaluar muerte en la cuna (2 a 4 barras v8.3)
                 RatchetMinSwingDepthPercent                 = 15.0;   // Filtro A: Penetración mínima del 15% del espesor de Zona 1 adentrado desde Banda 1.75 (v8.1)
                 RatchetEmaMinSeparationPercent              = 5.0;    // Filtro B1: Separación mínima de EMA 200 de al menos 5% del canal fuera de Banda 1.75 (v8.1)
-                RatchetEmaMinSlopeThreshold                 = 0.04;   // Filtro B2: Umbral mínimo de pendiente normalizada LinReg/ATR de EMA 200 (>= +0.04 Long, <= -0.04 Short v9.0)
+                RatchetEmaMinSlopeThreshold                 = 0.01;   // Filtro B2: Umbral mínimo de pendiente normalizada LinReg/ATR de EMA 200 (>= +0.01 Long, <= -0.01 Short v9.0)
                 RatchetMinTemaSlope                         = 0.67;   // Filtro Inercia TEMA 9: Pendiente mínima de 0.67 pts/barra desde el Swing para autorizar disparo (v8.3)
                 RatchetStrictPeldanoEnabled                 = false;  // Peldaño Estricto en Vela 4: False por defecto = Solo quiebre direccional, permitiendo mechas contrarias (v8.3)
                 RatchetRequireOriginZoneOnly                = true;   // Filtro Mayorista / Solo Descuento: True = Prohíbe compras sobre Midline y ventas bajo Midline (v8.3)
