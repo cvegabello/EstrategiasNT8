@@ -214,12 +214,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EmaPeriod                                   = 200;
 
                 // 11. Integración Automática Journal Web (Por defecto FALSE: solo lectura)
+                OutputTab                                   = PrintTo.OutputTab1;
                 EnableJournalExport                         = false;
                 JournalEndpointUrl                          = "http://localhost:3000/api/ingest";
                 JournalInboxPath                            = @"C:\Users\carlo\ProyectosCarlos\TradingJournalWeb\data\inbox";
             }
             else if (State == State.DataLoaded)
             {
+                // Enrutar salidas Print() hacia la pestaña Output configurada (OutputTab1 por defecto)
+                PrintTo = OutputTab;
+
                 // Detección automática de instrumento Mini ES vs Micro MES
                 isMicroInstrument = Instrument.MasterInstrument.Name.Contains("MES");
 
@@ -255,7 +259,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                     "Tick610_DumboES",
                     STRATEGY_VERSION,
                     Instrument != null ? Instrument.FullName : "MES",
-                    BuildJournalSessionParameters());
+                    BuildJournalSessionParameters(),
+                    OutputTab);
 
                 // En modo Backtest o Strategy Analyzer, se activa automáticamente
                 if (ChartControl == null)
@@ -808,12 +813,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                     currentSlPriceGlobal = candidateSl;
                 }
 
-                // Salida por SL
+                // Salida por SL (imprimir ANTES de ExitLong para capturar la línea dentro de la campaña)
                 if (Close[0] <= currentSlPriceGlobal || Low[0] <= currentSlPriceGlobal)
                 {
-                    ExitLong(slExitName, entryName);
                     PrintAndBuffer(string.Format("{0} - [EQUIPO DUMBO v{1} | SL ALCANZADO] Long T{2} cerrado a {3:F2} (Nivel SL: {4:F2})",
                         Time[0], STRATEGY_VERSION, currentTicketNumber, Close[0], currentSlPriceGlobal));
+                    ExitLong(slExitName, entryName);
                 }
             }
             else if (Position.MarketPosition == MarketPosition.Short)
@@ -846,12 +851,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                     currentSlPriceGlobal = candidateSl;
                 }
 
-                // Salida por SL
+                // Salida por SL (imprimir ANTES de ExitShort para capturar la línea dentro de la campaña)
                 if (Close[0] >= currentSlPriceGlobal || High[0] >= currentSlPriceGlobal)
                 {
-                    ExitShort(slExitName, entryName);
                     PrintAndBuffer(string.Format("{0} - [EQUIPO DUMBO v{1} | SL ALCANZADO] Short T{2} cerrado a {3:F2} (Nivel SL: {4:F2})",
                         Time[0], STRATEGY_VERSION, currentTicketNumber, Close[0], currentSlPriceGlobal));
+                    ExitShort(slExitName, entryName);
                 }
             }
         }
@@ -1114,6 +1119,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             get { return string.Format("{0} (MES / ES) - Equipo Dumbo Relevos", STRATEGY_VERSION); }
             set { }
         }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Pestaña Output NT8", Description = "OutputTab1 = Output 1 (por defecto) | OutputTab2 = Output 2 (separa logs por estrategia).", GroupName = "01. Información", Order = 2)]
+        public PrintTo OutputTab { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10)]
@@ -1441,7 +1450,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     continue;
 
                 string dirStr = (t.Entry.MarketPosition == MarketPosition.Short) ? "SHORT" : "LONG";
-                int bars = Math.Max(0, t.Exit.BarIndex - t.Entry.BarIndex);
+                int bars = Math.Max(1, (t.Exit.BarIndex - t.Entry.BarIndex) + 1);
 
                 JournalLegRecord leg = new JournalLegRecord
                 {

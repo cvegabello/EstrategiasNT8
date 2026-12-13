@@ -388,12 +388,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                 SoundQuarantineEnd                          = "AutoTrail.wav";            // Fin Cuarentena de Saciedad (Rearme)
 
                 // Integración Automática Journal Web (Checkbox en FALSE por defecto)
+                OutputTab                                   = PrintTo.OutputTab1;
                 EnableJournalExport                         = false;
                 JournalEndpointUrl                          = "http://localhost:3000/api/ingest";
                 JournalInboxPath                            = @"C:\Users\carlo\ProyectosCarlos\TradingJournalWeb\data\inbox";
             }
             else if (State == State.DataLoaded)
             {
+                // Enrutar salidas Print() hacia la pestaña Output configurada (OutputTab1 por defecto)
+                PrintTo = OutputTab;
+
                 // Auto-Detección de Instrumento (Mini ES vs Micro MES)
                 isMicroInstrument = Instrument.MasterInstrument.Name.Contains("MES");
                 instrumentMultiplier = isMicroInstrument ? 0.10 : 1.0;
@@ -470,7 +474,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                     "Tick610_CascadaVegaES",
                     STRATEGY_VERSION,
                     Instrument != null ? Instrument.FullName : "MES",
-                    BuildJournalSessionParameters());
+                    BuildJournalSessionParameters(),
+                    OutputTab);
 
                 // En modo Backtest o Strategy Analyzer, se activa automáticamente
                 if (ChartControl == null)
@@ -2925,7 +2930,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                         if (enPerdida && dosVelasEnContra && temaDobladaEnContra)
                         {
-                            ExitLong(currentQty, "Exit_Ratchet_AbortoCuna", "");
                             ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
                             ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
 
@@ -2934,6 +2938,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                                                 ">>> Trade abortado a tiempo para recortar pérdida a solo {4:F2} pts ({5:F1} ticks) vs tope máx {6}tk.\n" +
                                                 "*************************************************************************************************************",
                                 Time[0], barsInTradeLong, Close[0], entryPrice, (entryPrice - Close[0]), (entryPrice - Close[0]) / TickSize, RatchetMaxSlTicks, STRATEGY_VERSION));
+                            ExitLong(currentQty, "Exit_Ratchet_AbortoCuna", "");
                             return;
                         }
                     }
@@ -2955,11 +2960,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                                 double thresholdPrice = swingHighPrice + (RatchetEarlySwingConfirmTicks * TickSize);
                                 if (Close[0] <= thresholdPrice)
                                 {
-                                    ExitLong(currentQty, "Exit_Ratchet_SwingPrematuro", "");
                                     ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
                                     ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
                                     PrintAndBuffer(string.Format("{0} - [CASCADA_VEGA v{8} | ABORTO TEMPRANO SWING PREMATURO LONG] Barra {1} tras entrada. Techo Swing High en {2:F2} ({3}b atrás). Precio actual ({4:F2} <= {5:F2}) no logró superarlo. Aborto ejecutado. Cuarentena de {6} barras activa hasta barra {7}.",
                                         Time[0], barsInTradeLong, swingHighPrice, swingHighBarAgo, Close[0], thresholdPrice, RatchetLossCooldownBars, ratchetLongCooldownUntilBar, STRATEGY_VERSION));
+                                    ExitLong(currentQty, "Exit_Ratchet_SwingPrematuro", "");
                                     return;
                                 }
                                 else
@@ -3651,7 +3656,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                         if (enPerdida && dosVelasEnContra && temaDobladaEnContra)
                         {
-                            ExitShort(currentQty, "Exit_Ratchet_AbortoCuna", "");
                             ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
                             ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
 
@@ -3660,6 +3664,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                                                 ">>> Trade abortado a tiempo para recortar pérdida a solo {4:F2} pts ({5:F1} ticks) vs tope máx {6}tk.\n" +
                                                 "*************************************************************************************************************",
                                 Time[0], barsInTradeShort, Close[0], entryPrice, (Close[0] - entryPrice), (Close[0] - entryPrice) / TickSize, RatchetMaxSlTicks, STRATEGY_VERSION));
+                            ExitShort(currentQty, "Exit_Ratchet_AbortoCuna", "");
                             return;
                         }
                     }
@@ -3687,11 +3692,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                                 double thresholdPrice = swingLowPrice - (RatchetEarlySwingConfirmTicks * TickSize);
                                 if (Close[0] >= thresholdPrice)
                                 {
-                                    ExitShort("Exit_Ratchet_SwingPrematuro", "");
                                     ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
                                     ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
                                     PrintAndBuffer(string.Format("{0} - [CASCADA_VEGA v{8} | ABORTO TEMPRANO SWING PREMATURO SHORT] Barra {1} tras entrada. Suelo Swing Low en {2:F2} ({3}b atrás). Precio actual ({4:F2} >= {5:F2}) no logró perforarlo. Aborto ejecutado. Cuarentena de {6} barras activa hasta barra {7}.",
                                         Time[0], barsInTradeShort, swingLowPrice, swingLowBarAgo, Close[0], thresholdPrice, RatchetLossCooldownBars, ratchetShortCooldownUntilBar, STRATEGY_VERSION));
+                                    ExitShort("Exit_Ratchet_SwingPrematuro", "");
                                     return;
                                 }
                                 else
@@ -4418,6 +4423,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             get { return string.Format("{0} (MES / ES) - Cascada Vega", STRATEGY_VERSION); }
             set { }
         }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Pestaña Output NT8", Description = "OutputTab1 = Output 1 (por defecto) | OutputTab2 = Output 2 (separa logs por estrategia).", GroupName = "01. Información", Order = 2)]
+        public PrintTo OutputTab { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10)]
@@ -5156,7 +5165,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     continue;
 
                 fallbackDir = (t.Entry.MarketPosition == MarketPosition.Short) ? "SHORT" : "LONG";
-                int bars = Math.Max(0, t.Exit.BarIndex - t.Entry.BarIndex);
+                int bars = Math.Max(1, (t.Exit.BarIndex - t.Entry.BarIndex) + 1);
                 double comm = t.Commission + t.Fee;
 
                 legs.Add(new JournalLegRecord

@@ -34,6 +34,7 @@ Este documento define las reglas base, el contexto técnico y mi rol para todas 
   - Gestión de `RunId` por sesión/corrida (persistente por día hasta `16:00` en `LIVE`/`SIM`, único por corrida en `PLAYBACK`).
   - Envío asíncrono (`Task.Run`, cero bloqueo en `OnBarUpdate`) al endpoint HTTP con respaldo automático en `data/inbox/`, buffer de `rawLog` por campaña, cierre de sesión/sellado a las `16:00` RTH y reporte automático de días `$0.00` (`isZeroTradeDay = true`).
   - **Sin redundancia en Auto-Tags:** Emitir únicamente tags técnicos de contexto objetivo que no aparezcan ya en los motivos de salida ni requieran juicio visual humano posterior (ej. nunca auto-etiquetar salidas redundantes ni tags post-trade como `#aborto-cuna-perjudico`).
+- **Pestaña de Output Configurable (`OutputTab` / `PrintTo`):** Toda estrategia nueva o nueva versión debe exponer la propiedad **`Pestaña Output NT8`** (`OutputTab` de tipo `PrintTo`, por defecto **`PrintTo.OutputTab1`**) en la sección de información (`01. Información`) y asignarla en `State.DataLoaded` (`PrintTo = OutputTab;` y pasarla a `Tick610_JournalExporter`). Esto permite dirigir cada estrategia a `OutputTab1` o `OutputTab2` sin modificar código.
 
 ## 5. Flujo de Trabajo
 - **Aislamiento por Chat:** Asumiré que cada NUEVO CHAT es una estrategia o consulta aislada (borrón y cuenta nueva), basándome únicamente en este documento de reglas.

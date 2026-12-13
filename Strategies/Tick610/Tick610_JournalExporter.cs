@@ -358,6 +358,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         /// <summary>
         /// Extrae el log acumulado de la campaña actual y reinicia el estado de captura en memoria.
+        /// Limpia también el buffer pre-entrada para evitar que residuos del cierre se cuelen en la siguiente campaña.
         /// </summary>
         public string ConsumeCampaignLog()
         {
@@ -365,6 +366,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 string result = activeCampaignLog.ToString();
                 activeCampaignLog.Clear();
+                preEntryRingBuffer.Clear();
                 isInCampaign = false;
                 return result;
             }
