@@ -29,6 +29,11 @@ Este documento define las reglas base, el contexto técnico y mi rol para todas 
   - `State.SetDefaults`: Para variables y parámetros.
   - `State.DataLoaded`: Para instanciar indicadores en memoria (sin dibujarlos).
 - **Interfaz de Control (WPF - Verdadero Botón de Pánico):** Toda estrategia debe incluir OBLIGATORIAMENTE un botón visual WPF en la gráfica y un atajo de teclado (`Ctrl + Espacio`) para pausar/activar la operativa. La estrategia siempre debe iniciar en estado "PAUSADO" en tiempo real (y activa en Backtest/Strategy Analyzer). Al pasar a "PAUSADO", debe actuar como **Botón de Pánico real**: liquidar inmediatamente cualquier posición abierta a mercado (`ExitLong`/`ExitShort` vía `TriggerCustomEvent`) y limpiar estados internos.
+- **Integración Obligatoria al Journal Web (`Tick610_JournalExporter`):** Toda estrategia nueva o nueva versión bajo `\Custom\Strategies\Tick610\` debe conectarse OBLIGATORIAMENTE en modo solo lectura al exportador compartido `Tick610_JournalExporter`, incluyendo:
+  - El parámetro checkbox **`Exportar a Journal Web`** (`EnableJournalExport`) en **`false` por defecto** (y auto-deshabilitado en *Strategy Analyzer / Backtest* para no contaminar la estadística oficial).
+  - Gestión de `RunId` por sesión/corrida (persistente por día hasta `16:00` en `LIVE`/`SIM`, único por corrida en `PLAYBACK`).
+  - Envío asíncrono (`Task.Run`, cero bloqueo en `OnBarUpdate`) al endpoint HTTP con respaldo automático en `data/inbox/`, buffer de `rawLog` por campaña, cierre de sesión/sellado a las `16:00` RTH y reporte automático de días `$0.00` (`isZeroTradeDay = true`).
+  - **Sin redundancia en Auto-Tags:** Emitir únicamente tags técnicos de contexto objetivo que no aparezcan ya en los motivos de salida ni requieran juicio visual humano posterior (ej. nunca auto-etiquetar salidas redundantes ni tags post-trade como `#aborto-cuna-perjudico`).
 
 ## 5. Flujo de Trabajo
 - **Aislamiento por Chat:** Asumiré que cada NUEVO CHAT es una estrategia o consulta aislada (borrón y cuenta nueva), basándome únicamente en este documento de reglas.

@@ -207,6 +207,17 @@ namespace NinjaTrader.NinjaScript.Strategies
         private bool isSubscribedToKeys = false;
         private int lastReportedTradeCount = 0;
 
+        // === INTEGRACIÓN SOLO LECTURA CON JOURNAL WEB (OPCIÓN B + C) ===
+        private Tick610_JournalExporter    journalExporter               = new Tick610_JournalExporter();
+        private int                        lastJournalExportedTradeCount = 0;
+        private Dictionary<string, object> activeCampaignTelemetry       = null;
+        private List<string>               activeCampaignAutoTags        = new List<string>();
+        private string                     activeCampaignContextNote     = string.Empty;
+        private string                     activeCampaignSetupName       = "General";
+        private string                     activeCampaignDirection       = "LONG";
+        private bool                       activeCampaignGlobalBeFired   = false;
+        private bool                       activeCampaignIsSecondTicket  = false;
+
         #endregion
 
         #region Inicialización y Configuración
@@ -375,6 +386,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 SoundLunchCutoff                            = "Alert2.wav";               // Corte de Mediodía 12:00 PM EST
                 SoundQuarantineStart                        = "Alert4.wav";               // Inicio Cuarentena de Saciedad (10 min)
                 SoundQuarantineEnd                          = "AutoTrail.wav";            // Fin Cuarentena de Saciedad (Rearme)
+
+                // Integración Automática Journal Web (Checkbox en FALSE por defecto)
+                EnableJournalExport                         = false;
+                JournalEndpointUrl                          = "http://localhost:3000/api/ingest";
+                JournalInboxPath                            = @"C:\Users\carlo\ProyectosCarlos\TradingJournalWeb\data\inbox";
             }
             else if (State == State.DataLoaded)
             {
@@ -440,6 +456,22 @@ namespace NinjaTrader.NinjaScript.Strategies
                 atr14        = ATR(14);
                 swing4       = Swing(RatchetSwingStrength);
 
+                // Configurar exportador de solo lectura (si ChartControl == null, auto-bloquea envío en Backtest)
+                lastJournalExportedTradeCount = (SystemPerformance != null && SystemPerformance.AllTrades != null) ? SystemPerformance.AllTrades.Count : 0;
+                activeCampaignTelemetry       = null;
+                activeCampaignAutoTags        = new List<string>();
+                activeCampaignContextNote     = string.Empty;
+                journalExporter.Configure(
+                    EnableJournalExport,
+                    JournalEndpointUrl,
+                    JournalInboxPath,
+                    Account,
+                    ChartControl == null,
+                    "Tick610_CascadaVegaES",
+                    STRATEGY_VERSION,
+                    Instrument != null ? Instrument.FullName : "MES",
+                    BuildJournalSessionParameters());
+
                 // En modo Backtest o Strategy Analyzer, se activa automáticamente
                 if (ChartControl == null)
                 {
@@ -449,13 +481,23 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             else if (State == State.Historical)
             {
+                lastJournalExportedTradeCount = (SystemPerformance != null && SystemPerformance.AllTrades != null) ? SystemPerformance.AllTrades.Count : 0;
                 if (ChartControl != null && UserControlCollection != null)
                 {
                     Dispatcher.InvokeAsync(() => { CreateWPFControls(); });
                 }
             }
+            else if (State == State.Transition)
+            {
+                lastJournalExportedTradeCount = (SystemPerformance != null && SystemPerformance.AllTrades != null) ? SystemPerformance.AllTrades.Count : 0;
+            }
             else if (State == State.Terminated)
             {
+                if (journalExporter != null)
+                {
+                    journalExporter.NotifyTerminated();
+                }
+
                 if (ChartControl != null && UserControlCollection != null)
                 {
                     Dispatcher.InvokeAsync(() => { DisposeWPFControls(); });
@@ -473,6 +515,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             // Es vital que los contadores de acumulación corran en CADA barra (incluso si está pausado
             // o fuera de horario) para que la memoria matemática de 100/150 barras nunca se pierda.
             UpdateMarketCounters();
+
+            // Notificar reloj al exportador solo lectura (ignora State.Historical de precarga)
+            if (journalExporter != null)
+                journalExporter.NotifyBarTime(Time[0], StartTime, ForceCloseTime, State == State.Realtime);
 
             // 2. VERIFICACIÓN DE NUEVA SESIÓN DIARIA (RESET DE GESTIÓN DE RIESGO)
             int currentDate = Time[0].Date.DayOfYear;
@@ -566,6 +612,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     LiquidateAllMarket("Cierre Forzoso 4:00 PM EST");
                     Print(Time[0] + " - [CIERRE FORZOSO] Posiciones liquidadas por fin de sesión RTH.");
+                }
+                else
+                {
+                    SyncTradesAndStrikes();
+                    if (journalExporter != null)
+                        journalExporter.NotifyForceCloseReached(Time[0], State == State.Realtime);
                 }
                 ResetAllTradeCounters();
                 return;
@@ -1484,10 +1536,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             ExecuteAceEntry(AceType.As3_Ratchet, MarketPosition.Long, "Ratchet_Long");
             string tipoZonaLog = esPivoteExteriorBajo ? "EXTERIOR BAJO CANAL GRANDE (Suelo Extremo)" : "INTERIOR ENTRE BANDAS (1.75 a 3.5)";
-            Print(string.Format("*************************************************************************************************************\n" +
+            PrintAndBuffer(string.Format("*************************************************************************************************************\n" +
                                 "{0} - [CASCADA_VEGA v{1} | ¡PUM, ADIÓS! LARGO DISPARADO] Origen: {2} {3:F3}% de profundidad, Separacion EMA200 del Canal175: {4:F3}%. Pendiente EMA200: {5:+0.0000;-0.0000;0.0000}. | Entrada: Persecusion: {6:F3}%, Separacion Base/Techo: {7:F0} ticks | Midline: {8} (Pend: {9:+0.0000;-0.0000;0.0000}) | TEMA9 Slope({10}b): {11:+0.0000;-0.0000;0.0000} (> 0) | SL Fijo: {12:F2} | ¡Adentro que estan bailando!!!\n" +
                                 "*************************************************************************************************************",
                 Time[0], STRATEGY_VERSION, tipoZonaLog, swingDepthPercent, emaSeparationPercent, normSlopeEma200, separationPercentLong, lowSeparationTicks, etiquetaMidlineLong, normSlope, swingBarAgo, tema9SwingSlope, ratchetInitialSlPrice));
+            CaptureCascadaRatchetEntrySnapshot(MarketPosition.Long, tipoZonaLog, swingDepthPercent, emaSeparationPercent, normSlopeEma200, separationPercentLong, lowSeparationTicks, distMidlineLongTicks, normSlope, tema9SwingSlope, ratchetCurrentStopPrice > 0 ? ratchetCurrentStopPrice : ratchetInitialSlPrice);
         }
 
         // =========================================================================
@@ -1656,10 +1709,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             ExecuteAceEntry(AceType.As3_Ratchet, MarketPosition.Short, "Ratchet_Short");
             string tipoZonaLog = esPivoteExteriorAlto ? "EXTERIOR SOBRE CANAL GRANDE (Techo Extremo)" : "INTERIOR ENTRE BANDAS (1.75 a 3.5)";
-            Print(string.Format("*************************************************************************************************************\n" +
+            PrintAndBuffer(string.Format("*************************************************************************************************************\n" +
                                 "{0} - [CASCADA_VEGA v{1} | ¡PUM, ADIÓS! CORTO DISPARADO] Origen: {2} {3:F3}% de profundidad, Separacion EMA200 del Canal175: {4:F3}%. Pendiente EMA200: {5:+0.0000;-0.0000;0.0000}. | Entrada: Persecusion: {6:F3}%, Separacion Base/Techo: {7:F0} ticks | Midline: {8} (Pend: {9:+0.0000;-0.0000;0.0000}) | TEMA9 Slope({10}b): {11:+0.0000;-0.0000;0.0000} (< 0) | SL Fijo: {12:F2} | ¡Adentro que estan bailando!!!\n" +
                                 "*************************************************************************************************************",
                 Time[0], STRATEGY_VERSION, tipoZonaLog, swingDepthPercentShort, emaSeparationPercentShort, normSlopeEma200, separationPercentShort, highSeparationTicks, etiquetaMidlineShort, normSlope, swingBarAgo, tema9SwingSlope, ratchetInitialSlPrice));
+            CaptureCascadaRatchetEntrySnapshot(MarketPosition.Short, tipoZonaLog, swingDepthPercentShort, emaSeparationPercentShort, normSlopeEma200, separationPercentShort, highSeparationTicks, distMidlineShortTicks, normSlope, tema9SwingSlope, ratchetCurrentStopPrice > 0 ? ratchetCurrentStopPrice : ratchetInitialSlPrice);
         }
 
         // =========================================================================
@@ -1785,8 +1839,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                     cascadaEnteredOutside = (ticksAfueraLower >= CascadaOutsideThresholdTicks);
 
                     ExecuteAceEntry(AceType.As4_Cascada50, MarketPosition.Short, "Cascada50_Short");
-                    Print(string.Format("{0} - [CASCADA_VEGA v8.3 | ¡PUM, ADIÓS! {7} CORTO DISPARADO] Entrada @ ~{1:F2} | Lower 1.75: {2:F2} | Midline: {3:F2} | Pendiente: {4:F4} (2b) | TEMA9 LinReg({9}b): {5:F4} < -0.06 (TEMA9: {6:F2}) | Afuera 3.5: {8:F1}tk. ¡Qué grosería de trade!",
-                        Time[0], Close[0], lowerSmall, midline, normSlope, tema9LinRegSlope, tema9[0], (isShortSecondTicket ? string.Format("2DO BOLETO QUIRÚRGICO ({0}b Cooldown)", CascadaSecondTicketCooldownBars) : "RÁPIDO"), ticksAfueraLower, temaLookback));
+                    PrintAndBuffer(string.Format("{0} - [CASCADA_VEGA v{10} | ¡PUM, ADIÓS! {7} CORTO DISPARADO] Entrada @ ~{1:F2} | Lower 1.75: {2:F2} | Midline: {3:F2} | Pendiente: {4:F4} (2b) | TEMA9 LinReg({9}b): {5:F4} < -0.06 (TEMA9: {6:F2}) | Afuera 3.5: {8:F1}tk. ¡Qué grosería de trade!",
+                        Time[0], Close[0], lowerSmall, midline, normSlope, tema9LinRegSlope, tema9[0], (isShortSecondTicket ? string.Format("2DO BOLETO QUIRÚRGICO ({0}b Cooldown)", CascadaSecondTicketCooldownBars) : "RÁPIDO"), ticksAfueraLower, temaLookback, STRATEGY_VERSION));
+                    CaptureCascadaSurferEntrySnapshot(MarketPosition.Short, isShortSecondTicket, normSlope, tema9LinRegSlope, ticksAfueraLower);
                     return;
                 }
                 else
@@ -1901,8 +1956,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                     cascadaEnteredOutside = (ticksAfueraUpper >= CascadaOutsideThresholdTicks);
 
                     ExecuteAceEntry(AceType.As4_Cascada50, MarketPosition.Long, "Cascada50_Long");
-                    Print(string.Format("{0} - [CASCADA_VEGA v8.3 | ¡PUM, ADIÓS! {7} LARGO DISPARADO] Entrada @ ~{1:F2} | Upper 1.75: {2:F2} | Midline: {3:F2} | Pendiente: +{4:F4} (2b) | TEMA9 LinReg({9}b): +{5:F4} > +0.06 (TEMA9: {6:F2}) | Afuera 3.5: {8:F1}tk. ¡Qué grosería de trade!",
-                        Time[0], Close[0], upperSmall, midline, normSlope, tema9LinRegSlope, tema9[0], (isLongSecondTicket ? string.Format("2DO BOLETO QUIRÚRGICO ({0}b Cooldown)", CascadaSecondTicketCooldownBars) : "RÁPIDO"), ticksAfueraUpper, temaLookback));
+                    PrintAndBuffer(string.Format("{0} - [CASCADA_VEGA v{10} | ¡PUM, ADIÓS! {7} LARGO DISPARADO] Entrada @ ~{1:F2} | Upper 1.75: {2:F2} | Midline: {3:F2} | Pendiente: +{4:F4} (2b) | TEMA9 LinReg({9}b): +{5:F4} > +0.06 (TEMA9: {6:F2}) | Afuera 3.5: {8:F1}tk. ¡Qué grosería de trade!",
+                        Time[0], Close[0], upperSmall, midline, normSlope, tema9LinRegSlope, tema9[0], (isLongSecondTicket ? string.Format("2DO BOLETO QUIRÚRGICO ({0}b Cooldown)", CascadaSecondTicketCooldownBars) : "RÁPIDO"), ticksAfueraUpper, temaLookback, STRATEGY_VERSION));
+                    CaptureCascadaSurferEntrySnapshot(MarketPosition.Long, isLongSecondTicket, normSlope, tema9LinRegSlope, ticksAfueraUpper);
                     return;
                 }
                 else
@@ -2036,6 +2092,16 @@ namespace NinjaTrader.NinjaScript.Strategies
             entryPriceGlobal = Close[0];
             highestPriceSinceEntry = Close[0];
             lowestPriceSinceEntry  = Close[0];
+
+            // Iniciar captura aislada de log y metadatos base para esta campaña (solo lectura)
+            if (journalExporter != null) journalExporter.BeginCampaignCapture();
+            activeCampaignGlobalBeFired  = false;
+            activeCampaignIsSecondTicket = false;
+            activeCampaignDirection      = (pos == MarketPosition.Short) ? "SHORT" : "LONG";
+            activeCampaignSetupName      = (ace == AceType.As3_Ratchet) ? "Ratchet"
+                                         : (ace == AceType.As4_Cascada50) ? "Cascada"
+                                         : (ace == AceType.As1_Zona1_100Bar) ? "Z1-100Bar"
+                                         : (ace == AceType.As2_SOBB) ? "SOBB" : "General";
 
             // Sincronizamos pisos y PnL inmediatamente antes de calcular el SL
             UpdateDailyPnLAndFloors();
@@ -2450,7 +2516,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (improved)
             {
                 ratchetCurrentStopPrice = newBeSlPrice;
-                Print(string.Format("{0} - [CASCADA_VEGA v{1} | BREAK-EVEN GLOBAL CON COLCHÓN ACTIVADO] C1 cobró +{2:F1}tk | Restan {3} cto(s) -> SL movido a {4:F2} (Colchón: {5}tk detrás de entrada {6:F2} = Riesgo neto $0).",
+                activeCampaignGlobalBeFired = true;
+                PrintAndBuffer(string.Format("{0} - [CASCADA_VEGA v{1} | BREAK-EVEN GLOBAL CON COLCHÓN ACTIVADO] C1 cobró +{2:F1}tk | Restan {3} cto(s) -> SL movido a {4:F2} (Colchón: {5}tk detrás de entrada {6:F2} = Riesgo neto $0).",
                     Time[0], STRATEGY_VERSION, c1GainTicks, remainingQty, ratchetCurrentStopPrice, cushionTicks, entryPrice));
                 return UpdateRatchetBrokerStop(pos, signalName);
             }
@@ -2465,7 +2532,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 ratchetC1Exited = true;
                 activeTradeContracts = currentQty;
-                Print(string.Format("{0} - [CASCADA_VEGA v{1} | EL CAJERO COBRÓ C1 OCO] Profit Target +{2}tk ejecutado. Contrato restante C2: {3}.",
+                PrintAndBuffer(string.Format("{0} - [CASCADA_VEGA v{1} | EL CAJERO COBRÓ C1 OCO] Profit Target +{2}tk ejecutado. Contrato restante C2: {3}.",
                     Time[0], STRATEGY_VERSION, RatchetCajeroTargetTicks, currentQty));
                 if (ActivateRatchetGlobalBreakEven(pos, entryPrice, RatchetCajeroTargetTicks, currentQty, signalName))
                     return true;
@@ -2862,11 +2929,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                             ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
                             ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
 
-                            Print(string.Format("*************************************************************************************************************\n" +
-                                                "{0} - [CASCADA_VEGA v8.3 | FRENO DE CUNA EJECUTADO (LARGO)] Barra {1} en posición. 2 velas rojas consecutivas bajo entrada ({2:F2} < {3:F2}) con TEMA9 doblada.\n" +
+                            PrintAndBuffer(string.Format("*************************************************************************************************************\n" +
+                                                "{0} - [CASCADA_VEGA v{7} | FRENO DE CUNA EJECUTADO (LARGO)] Barra {1} en posición. 2 velas rojas consecutivas bajo entrada ({2:F2} < {3:F2}) con TEMA9 doblada.\n" +
                                                 ">>> Trade abortado a tiempo para recortar pérdida a solo {4:F2} pts ({5:F1} ticks) vs tope máx {6}tk.\n" +
                                                 "*************************************************************************************************************",
-                                Time[0], barsInTradeLong, Close[0], entryPrice, (entryPrice - Close[0]), (entryPrice - Close[0]) / TickSize, RatchetMaxSlTicks));
+                                Time[0], barsInTradeLong, Close[0], entryPrice, (entryPrice - Close[0]), (entryPrice - Close[0]) / TickSize, RatchetMaxSlTicks, STRATEGY_VERSION));
                             return;
                         }
                     }
@@ -2891,8 +2958,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                                     ExitLong(currentQty, "Exit_Ratchet_SwingPrematuro", "");
                                     ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
                                     ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
-                                    Print(string.Format("{0} - [CASCADA_VEGA v8.3 | ABORTO TEMPRANO SWING PREMATURO LONG] Barra {1} tras entrada. Techo Swing High en {2:F2} ({3}b atrás). Precio actual ({4:F2} <= {5:F2}) no logró superarlo. Aborto ejecutado. Cuarentena de {6} barras activa hasta barra {7}.",
-                                        Time[0], barsInTradeLong, swingHighPrice, swingHighBarAgo, Close[0], thresholdPrice, RatchetLossCooldownBars, ratchetLongCooldownUntilBar));
+                                    PrintAndBuffer(string.Format("{0} - [CASCADA_VEGA v{8} | ABORTO TEMPRANO SWING PREMATURO LONG] Barra {1} tras entrada. Techo Swing High en {2:F2} ({3}b atrás). Precio actual ({4:F2} <= {5:F2}) no logró superarlo. Aborto ejecutado. Cuarentena de {6} barras activa hasta barra {7}.",
+                                        Time[0], barsInTradeLong, swingHighPrice, swingHighBarAgo, Close[0], thresholdPrice, RatchetLossCooldownBars, ratchetLongCooldownUntilBar, STRATEGY_VERSION));
                                     return;
                                 }
                                 else
@@ -3588,11 +3655,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                             ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
                             ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
 
-                            Print(string.Format("*************************************************************************************************************\n" +
-                                                "{0} - [CASCADA_VEGA v8.3 | FRENO DE CUNA EJECUTADO (CORTO)] Barra {1} en posición. 2 velas verdes consecutivas sobre entrada ({2:F2} > {3:F2}) con TEMA9 doblada.\n" +
+                            PrintAndBuffer(string.Format("*************************************************************************************************************\n" +
+                                                "{0} - [CASCADA_VEGA v{7} | FRENO DE CUNA EJECUTADO (CORTO)] Barra {1} en posición. 2 velas verdes consecutivas sobre entrada ({2:F2} > {3:F2}) con TEMA9 doblada.\n" +
                                                 ">>> Trade abortado a tiempo para recortar pérdida a solo {4:F2} pts ({5:F1} ticks) vs tope máx {6}tk.\n" +
                                                 "*************************************************************************************************************",
-                                Time[0], barsInTradeShort, Close[0], entryPrice, (Close[0] - entryPrice), (Close[0] - entryPrice) / TickSize, RatchetMaxSlTicks));
+                                Time[0], barsInTradeShort, Close[0], entryPrice, (Close[0] - entryPrice), (Close[0] - entryPrice) / TickSize, RatchetMaxSlTicks, STRATEGY_VERSION));
                             return;
                         }
                     }
@@ -3623,8 +3690,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                                     ExitShort("Exit_Ratchet_SwingPrematuro", "");
                                     ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
                                     ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
-                                    Print(string.Format("{0} - [CASCADA_VEGA v8.3 | ABORTO TEMPRANO SWING PREMATURO SHORT] Barra {1} tras entrada. Suelo Swing Low en {2:F2} ({3}b atrás). Precio actual ({4:F2} >= {5:F2}) no logró perforarlo. Aborto ejecutado. Cuarentena de {6} barras activa hasta barra {7}.",
-                                        Time[0], barsInTradeShort, swingLowPrice, swingLowBarAgo, Close[0], thresholdPrice, RatchetLossCooldownBars, ratchetShortCooldownUntilBar));
+                                    PrintAndBuffer(string.Format("{0} - [CASCADA_VEGA v{8} | ABORTO TEMPRANO SWING PREMATURO SHORT] Barra {1} tras entrada. Suelo Swing Low en {2:F2} ({3}b atrás). Precio actual ({4:F2} >= {5:F2}) no logró perforarlo. Aborto ejecutado. Cuarentena de {6} barras activa hasta barra {7}.",
+                                        Time[0], barsInTradeShort, swingLowPrice, swingLowBarAgo, Close[0], thresholdPrice, RatchetLossCooldownBars, ratchetShortCooldownUntilBar, STRATEGY_VERSION));
                                     return;
                                 }
                                 else
@@ -4101,7 +4168,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         ratchetShortCooldownUntilBar = Math.Max(ratchetShortCooldownUntilBar, CurrentBar + RatchetLossCooldownBars);
                     }
 
-                    Print(string.Format("{0} - [PAS | CONTRATO CERRADO] Salida: {1} | PnL Contrato: {2:C2} | PnL Diario Acumulado: {3:C2}",
+                    PrintAndBuffer(string.Format("{0} - [PAS | CONTRATO CERRADO] Salida: {1} | PnL Contrato: {2:C2} | PnL Diario Acumulado: {3:C2}",
                         trade.Exit.Time, trade.Exit.Name, netProfit, dailyRealizedPnL));
                 }
 
@@ -4112,13 +4179,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (sessionTradesProfit < 0)
                 {
                     consecutiveLosses++;
-                    Print(string.Format("{0} - [PAS | STRIKE REGISTRADO] Operación global cerrada con pérdida neta ({1:C2}). Strikes consecutivos: {2}/{3}",
+                    PrintAndBuffer(string.Format("{0} - [PAS | STRIKE REGISTRADO] Operación global cerrada con pérdida neta ({1:C2}). Strikes consecutivos: {2}/{3}",
                         Time[0], sessionTradesProfit, consecutiveLosses, MaxConsecutiveLosses));
                 }
                 else if (sessionTradesProfit > 0)
                 {
                     consecutiveLosses = 0;
-                    Print(string.Format("{0} - [PAS | STRIKES REINICIADOS] Operación global cerrada con ganancia neta ({1:C2}). Contador de strikes en 0.",
+                    PrintAndBuffer(string.Format("{0} - [PAS | STRIKES REINICIADOS] Operación global cerrada con ganancia neta ({1:C2}). Contador de strikes en 0.",
                         Time[0], sessionTradesProfit));
                 }
 
@@ -4131,12 +4198,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                         soundDailyLockPlayed = true;
                         PlayStrategySound(SoundDailyLock);
                     }
-                    Print(string.Format("****************************************************************************************\n" +
+                    PrintAndBuffer(string.Format("****************************************************************************************\n" +
                                        "{0} - [REGLA DE 3 STRIKES] {1} pérdidas consecutivas registradas. PnL Diario: ${2:F2}.\n" +
                                        "Operativa bloqueada por el resto de la sesión para proteger capital.\n" +
                                        "****************************************************************************************",
                         Time[0], MaxConsecutiveLosses, dailyRealizedPnL));
                 }
+
+                // Exportación asíncrona de solo lectura antes de que OnPositionUpdate limpie el estado de la campaña
+                ExportPendingCascadaCampaignForJournal();
             }
         }
 
@@ -4908,6 +4978,269 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 // Silencioso ante excepciones de audio para no interrumpir el tick
             }
+        }
+        [NinjaScriptProperty]
+        [Display(Name = "Exportar a Journal Web", Description = "Checkbox maestro de solo lectura: true = envía campañas y días $0.00 al Journal Web automáticamente (por defecto FALSE para no contaminar pruebas experimentales).", GroupName = "12. Integración Journal Web", Order = 1)]
+        public bool EnableJournalExport { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "URL Ingest HTTP", Description = "Endpoint HTTP de TradingJournalWeb (por defecto http://localhost:3000/api/ingest).", GroupName = "12. Integración Journal Web", Order = 2)]
+        public string JournalEndpointUrl { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Carpeta Respaldo Inbox", Description = "Carpeta local donde se guardan JSON si el servidor Web está apagado.", GroupName = "12. Integración Journal Web", Order = 3)]
+        public string JournalInboxPath { get; set; }
+        #endregion
+
+        #region Integración Solo Lectura con Journal Web (Opción B + C)
+        private void PrintAndBuffer(string message)
+        {
+            Print(message);
+            if (journalExporter != null)
+            {
+                journalExporter.AppendLogLine(message);
+            }
+        }
+
+        private Dictionary<string, object> BuildJournalSessionParameters()
+        {
+            return new Dictionary<string, object>
+            {
+                { "Contracts", Contracts },
+                { "StartTime", StartTime },
+                { "StopEntriesTime", StopEntriesTime },
+                { "ForceCloseTime", ForceCloseTime },
+                { "UseDailyManagement", UseDailyManagement },
+                { "UseTier1LunchCutoff", UseTier1LunchCutoff },
+                { "Tier1CutoffTime", Tier1CutoffTime },
+                { "UseEarlyWinT1", UseEarlyWinT1 },
+                { "EarlyWinT1GoalDollars", EarlyWinT1GoalDollars },
+                { "RatchetEnabled", RatchetEnabled },
+                { "CascadaEnabled", CascadaEnabled },
+                { "RatchetMinSwingDepthPercent", RatchetMinSwingDepthPercent },
+                { "RatchetEmaMinSeparationPercent", RatchetEmaMinSeparationPercent },
+                { "RatchetEmaMinSlopeThreshold", RatchetEmaMinSlopeThreshold },
+                { "RatchetMaxSeparationPercent", RatchetMaxSeparationPercent },
+                { "RatchetMaxSlTicks", RatchetMaxSlTicks },
+                { "RatchetMinTemaSlope", RatchetMinTemaSlope },
+                { "RatchetRequireOriginZoneOnly", RatchetRequireOriginZoneOnly },
+                { "RatchetCajeroTargetTicks", RatchetCajeroTargetTicks },
+                { "RatchetGlobalBeEnabled", RatchetGlobalBeEnabled },
+                { "RatchetEarlySwingAbortEnabled", RatchetEarlySwingAbortEnabled },
+                { "RatchetAbortoCunaEnabled", RatchetAbortoCunaEnabled },
+                { "CascadaModoOperativo", CascadaModoOperativo.ToString() },
+                { "CascadaStartTime", CascadaStartTime },
+                { "CascadaSlopeTriggerThreshold", CascadaSlopeTriggerThreshold }
+            };
+        }
+
+        private void CaptureCascadaRatchetEntrySnapshot(
+            MarketPosition pos,
+            string zoneLabel,
+            double depthPct,
+            double emaSepPct,
+            double ema200Slope,
+            double persecutionPct,
+            double baseSwingSepTicks,
+            double midlineDistTicks,
+            double midlineSlope,
+            double temaSlope,
+            double slPrice)
+        {
+            if (journalExporter == null || !journalExporter.Enabled)
+                return;
+
+            bool isLong = (pos == MarketPosition.Long);
+            activeCampaignSetupName = "Ratchet";
+            activeCampaignDirection = isLong ? "LONG" : "SHORT";
+
+            activeCampaignTelemetry = new Dictionary<string, object>
+            {
+                { "ace", "As3_Ratchet" },
+                { "zone", zoneLabel },
+                { "swingDepthPercent", Math.Round(depthPct, 3) },
+                { "emaSeparationPercent", Math.Round(emaSepPct, 3) },
+                { "ema200Slope", Math.Round(ema200Slope, 4) },
+                { "persecutionPercent", Math.Round(persecutionPct, 3) },
+                { "baseSwingSepTicks", Math.Round(baseSwingSepTicks, 1) },
+                { "midlineDistTicks", Math.Round(midlineDistTicks, 1) },
+                { "midlineSlope", Math.Round(midlineSlope, 4) },
+                { "tema9Slope", Math.Round(temaSlope, 4) },
+                { "initialSlPrice", Math.Round(slPrice, 2) },
+                { "plannedContracts", activeTradeContracts },
+                { "consecutiveLossesAtEntry", consecutiveLosses }
+            };
+
+            List<string> tags = new List<string>();
+            if ((isLong && midlineSlope < 0) || (!isLong && midlineSlope > 0))
+                tags.Add("#midline-en-contra");
+
+            activeCampaignAutoTags = tags;
+            activeCampaignContextNote = string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                "[Auto NT8 · CascadaVega v{0}] Ratchet {1} ({2} cto(s)) | Origen: {3} ({4:F1}% prof) | EMA200 sep: {5:F1}% pend: {6:+0.0000;-0.0000;0.0000} | Midline pend: {7:+0.0000;-0.0000;0.0000} | SL: {8:F2}.",
+                STRATEGY_VERSION,
+                activeCampaignDirection,
+                activeTradeContracts,
+                zoneLabel,
+                depthPct,
+                emaSepPct,
+                ema200Slope,
+                midlineSlope,
+                slPrice);
+        }
+
+        private void CaptureCascadaSurferEntrySnapshot(
+            MarketPosition pos,
+            bool isSecondTicket,
+            double midlineSlope,
+            double temaLinRegSlope,
+            double outside35Ticks)
+        {
+            if (journalExporter == null || !journalExporter.Enabled)
+                return;
+
+            bool isLong = (pos == MarketPosition.Long);
+            activeCampaignSetupName = "Cascada";
+            activeCampaignDirection = isLong ? "LONG" : "SHORT";
+            activeCampaignIsSecondTicket = isSecondTicket;
+
+            activeCampaignTelemetry = new Dictionary<string, object>
+            {
+                { "ace", "As4_Cascada50" },
+                { "isSecondTicket", isSecondTicket },
+                { "midlineSlope", Math.Round(midlineSlope, 4) },
+                { "tema9LinRegSlope", Math.Round(temaLinRegSlope, 4) },
+                { "outsideBigBandTicks", Math.Round(outside35Ticks, 1) },
+                { "enteredOutsideBigBand", cascadaEnteredOutside },
+                { "plannedContracts", activeTradeContracts }
+            };
+
+            List<string> tags = new List<string>();
+            if (isSecondTicket)
+                tags.Add("#segundo-boleto");
+
+            activeCampaignAutoTags = tags;
+            activeCampaignContextNote = string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                "[Auto NT8 · CascadaVega v{0}] Cascada {1} ({2}) | Pend Midline: {3:+0.0000;-0.0000;0.0000} | TEMA LinReg: {4:+0.0000;-0.0000;0.0000} | Afuera 3.5: {5:F1}tk.",
+                STRATEGY_VERSION,
+                activeCampaignDirection,
+                isSecondTicket ? "2do Boleto" : "Disparo 1",
+                midlineSlope,
+                temaLinRegSlope,
+                outside35Ticks);
+        }
+
+        private void ExportPendingCascadaCampaignForJournal()
+        {
+            if (journalExporter == null || !journalExporter.Enabled || State != State.Realtime)
+                return;
+            if (SystemPerformance == null || SystemPerformance.AllTrades == null)
+                return;
+            if (SystemPerformance.AllTrades.Count <= lastJournalExportedTradeCount)
+                return;
+
+            List<JournalLegRecord> legs = new List<JournalLegRecord>();
+            double netTotal = 0.0;
+            double commTotal = 0.0;
+            double maeMax = 0.0;
+            double mfeMax = 0.0;
+            List<string> exitNames = new List<string>();
+            string fallbackDir = activeCampaignDirection;
+
+            for (int i = lastJournalExportedTradeCount; i < SystemPerformance.AllTrades.Count; i++)
+            {
+                Trade t = SystemPerformance.AllTrades[i];
+                if (t == null || t.Entry == null || t.Exit == null)
+                    continue;
+
+                fallbackDir = (t.Entry.MarketPosition == MarketPosition.Short) ? "SHORT" : "LONG";
+                int bars = Math.Max(0, t.Exit.BarIndex - t.Entry.BarIndex);
+                double comm = t.Commission + t.Fee;
+
+                legs.Add(new JournalLegRecord
+                {
+                    EntryName  = string.IsNullOrWhiteSpace(t.Entry.Name) ? activeCampaignSetupName : t.Entry.Name,
+                    ExitName   = string.IsNullOrWhiteSpace(t.Exit.Name) ? "Exit_CascadaVega" : t.Exit.Name,
+                    Qty        = Math.Max(1, t.Quantity),
+                    EntryPrice = t.Entry.Price,
+                    ExitPrice  = t.Exit.Price,
+                    EntryTime  = t.Entry.Time,
+                    ExitTime   = t.Exit.Time,
+                    NetPnl     = t.ProfitCurrency,
+                    Commission = comm,
+                    Bars       = bars,
+                    Mae        = t.MaeCurrency,
+                    Mfe        = t.MfeCurrency
+                });
+
+                netTotal += t.ProfitCurrency;
+                commTotal += comm;
+                if (t.MaeCurrency > maeMax) maeMax = t.MaeCurrency;
+                if (t.MfeCurrency > mfeMax) mfeMax = t.MfeCurrency;
+                if (!string.IsNullOrWhiteSpace(t.Exit.Name) && !exitNames.Contains(t.Exit.Name))
+                    exitNames.Add(t.Exit.Name);
+            }
+
+            lastJournalExportedTradeCount = SystemPerformance.AllTrades.Count;
+            if (legs.Count == 0)
+                return;
+
+            // Evaluar auto-tag objetivo #c1-cobra-c2-be (sin duplicar tags de salida ni aborto subjetivo)
+            List<string> finalTags = activeCampaignAutoTags != null
+                ? new List<string>(activeCampaignAutoTags)
+                : new List<string>();
+
+            if (legs.Count >= 2 && (activeCampaignGlobalBeFired || ratchetGlobalBeActivated) && legs[0].NetPnl > 0)
+            {
+                for (int k = 1; k < legs.Count; k++)
+                {
+                    if (legs[k].NetPnl <= 5.0)
+                    {
+                        if (!finalTags.Contains("#c1-cobra-c2-be"))
+                            finalTags.Add("#c1-cobra-c2-be");
+                        break;
+                    }
+                }
+            }
+
+            if (activeCampaignIsSecondTicket && !finalTags.Contains("#segundo-boleto"))
+                finalTags.Add("#segundo-boleto");
+
+            string rawLog = journalExporter.ConsumeCampaignLog();
+            string baseNote = string.IsNullOrEmpty(activeCampaignContextNote)
+                ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "[Auto NT8 · CascadaVega v{0}] {1} {2} ({3} pata(s)).", STRATEGY_VERSION, activeCampaignSetupName, fallbackDir, legs.Count)
+                : activeCampaignContextNote;
+
+            string autoNote = string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                "{0}\nResultado: {1} ({2:+$0.00;-$0.00;$0.00} USD netos | {3} pata(s)) | Com: ${4:F2} | MAE máx: ${5:F2} / MFE máx: ${6:F2}.",
+                baseNote,
+                string.Join(" + ", exitNames),
+                netTotal,
+                legs.Count,
+                commTotal,
+                maeMax,
+                mfeMax);
+
+            JournalCampaignData camp = new JournalCampaignData
+            {
+                SetupName   = activeCampaignSetupName,
+                Direction   = fallbackDir,
+                Legs        = legs,
+                Telemetry   = activeCampaignTelemetry,
+                RawLog      = rawLog,
+                Tags        = finalTags,
+                TraderNotes = autoNote
+            };
+
+            journalExporter.ExportCampaignAsync(camp, true);
+            activeCampaignTelemetry      = null;
+            activeCampaignAutoTags       = new List<string>();
+            activeCampaignContextNote    = string.Empty;
+            activeCampaignGlobalBeFired  = false;
+            activeCampaignIsSecondTicket = false;
         }
         #endregion
         #endregion

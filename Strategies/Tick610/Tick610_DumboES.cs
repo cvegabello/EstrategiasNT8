@@ -119,6 +119,15 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // Adaptabilidad Mini ES vs Micro MES
         private bool   isMicroInstrument     = false;
+
+        // Integración Solo Lectura con TradingJournalWeb (Opción B + C)
+        private Tick610_JournalExporter    journalExporter              = new Tick610_JournalExporter();
+        private int                        lastEma10tkBlockedBar        = -999;
+        private double                     lastEma10tkBlockedDist       = 0.0;
+        private int                        lastJournalExportedTradeCount = 0;
+        private Dictionary<string, object> activeCampaignTelemetry      = null;
+        private List<string>               activeCampaignAutoTags       = new List<string>();
+        private string                     activeCampaignContextNote    = string.Empty;
         #endregion
 
         #region Configuración de Estado (OnStateChange)
@@ -203,6 +212,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 KeltnerSmallMult                            = 1.75;
                 KeltnerPeriod                               = 52;
                 EmaPeriod                                   = 200;
+
+                // 11. Integración Automática Journal Web (Por defecto FALSE: solo lectura)
+                EnableJournalExport                         = false;
+                JournalEndpointUrl                          = "http://localhost:3000/api/ingest";
+                JournalInboxPath                            = @"C:\Users\carlo\ProyectosCarlos\TradingJournalWeb\data\inbox";
             }
             else if (State == State.DataLoaded)
             {
@@ -225,6 +239,24 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ema200       = EMA(Close, EmaPeriod);
                 tema9        = TEMA(Close, TemaPeriod);
 
+                // Configurar exportador de solo lectura (si ChartControl == null, auto-bloquea envío en Backtest)
+                lastEma10tkBlockedBar         = -999;
+                lastEma10tkBlockedDist        = 0.0;
+                lastJournalExportedTradeCount = (SystemPerformance != null && SystemPerformance.AllTrades != null) ? SystemPerformance.AllTrades.Count : 0;
+                activeCampaignTelemetry       = null;
+                activeCampaignAutoTags    = new List<string>();
+                activeCampaignContextNote = string.Empty;
+                journalExporter.Configure(
+                    EnableJournalExport,
+                    JournalEndpointUrl,
+                    JournalInboxPath,
+                    Account,
+                    ChartControl == null,
+                    "Tick610_DumboES",
+                    STRATEGY_VERSION,
+                    Instrument != null ? Instrument.FullName : "MES",
+                    BuildJournalSessionParameters());
+
                 // En modo Backtest o Strategy Analyzer, se activa automáticamente
                 if (ChartControl == null)
                 {
@@ -235,13 +267,23 @@ namespace NinjaTrader.NinjaScript.Strategies
             else if (State == State.Historical)
             {
                 lastReportedTradeCount = (SystemPerformance != null && SystemPerformance.AllTrades != null) ? SystemPerformance.AllTrades.Count : 0;
+                lastJournalExportedTradeCount = lastReportedTradeCount;
                 if (ChartControl != null && UserControlCollection != null)
                 {
                     Dispatcher.InvokeAsync(() => { CreateWPFControls(); });
                 }
             }
+            else if (State == State.Transition)
+            {
+                lastJournalExportedTradeCount = (SystemPerformance != null && SystemPerformance.AllTrades != null) ? SystemPerformance.AllTrades.Count : 0;
+            }
             else if (State == State.Terminated)
             {
+                if (journalExporter != null)
+                {
+                    journalExporter.NotifyTerminated();
+                }
+
                 if (ChartControl != null && UserControlCollection != null)
                 {
                     Dispatcher.InvokeAsync(() => { DisposeWPFControls(); });
@@ -260,6 +302,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             // 1. ACTUALIZAR CONTADORES DE MERCADO
             UpdateMarketCounters();
 
+            // Notificar reloj al exportador solo lectura (solo actúa en Realtime/Playback para detectar cambio de fecha)
+            if (journalExporter != null)
+                journalExporter.NotifyBarTime(Time[0], StartTime, ForceCloseTime, State == State.Realtime);
+
             // 2. FILTRO DE HORARIO RTH ESTRICTO
             int currentTime = ToTime(Time[0]);
             if (currentTime >= ForceCloseTime)
@@ -268,6 +314,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     ExitLong("Exit_Dumbo_ForceClose", "");
                     ExitShort("Exit_Dumbo_ForceClose", "");
+                }
+                else if (journalExporter != null)
+                {
+                    // Si hubo cierre forzoso a las 16:00 en la barra previa, exportar trade antes de sellar el día
+                    ExportPendingDumboTradesForJournal();
+                    journalExporter.NotifyForceCloseReached(Time[0], State == State.Realtime);
                 }
                 return;
             }
@@ -343,11 +395,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                     lastExitBar = CurrentBar;
 
                     int nextReqDist = (currentTicketNumber >= 3) ? RelayLateMinDistanceTicks : RelayMinDistanceTicks;
-                    Print(string.Format("*************************************************************************************************************\n" +
+                    PrintAndBuffer(string.Format("*************************************************************************************************************\n" +
                                         "{0} - [EQUIPO DUMBO v{1} | ¡PUM, COBRADO TICKET {2}!] Ganancia: +{3:C2} USD.\n" +
                                         ">>> POSTA EN MANO: Relevo T{4} acechando pacientemente (Distancia ≥ {5}tk + TEMA 9 a favor | Cancelación si entra a {6}).\n" +
                                         "*************************************************************************************************************",
                         Time[0], STRATEGY_VERSION, currentTicketNumber, pnl, currentTicketNumber + 1, nextReqDist, GetTriggerBandName()));
+
+                    ExportPendingDumboTradesForJournal(currentTicketNumber);
                 }
                 else
                 {
@@ -359,11 +413,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if (currentTicketNumber <= 1)
                     {
                         // FALLO DE PRIMER ENVIÓN: NO entra en cuarentena, sigue acechando nuevo T1 si el precio estuvo en canal
-                        Print(string.Format("*************************************************************************************************************\n" +
+                        PrintAndBuffer(string.Format("*************************************************************************************************************\n" +
                                              "{0} - [EQUIPO DUMBO v{1} | FALLO PRIMER ENVIÓN (TICKET 1)] Salida por Stop Loss ({2:C2} USD).\n" +
                                              ">>> NO ENTRA EN CUARENTENA: Esperando {3} barras de enfriamiento para nuevo ciclo mientras EMA 200 siga en abismo.\n" +
                                              "*************************************************************************************************************",
                             Time[0], STRATEGY_VERSION, pnl, CooldownBarsAfterExit));
+                        ExportPendingDumboTradesForJournal(currentTicketNumber);
                         lastCompletedTicket = 0;
                         currentTicketNumber = 0;
                         hasPriceBeenInsideChannel = false; // v5.2: Exige volver al puerto antes de nuevo intento
@@ -372,11 +427,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                     {
                         // TICKET SECUNDARIO (T2, T3, T4+) TOCÓ SL: ¡Fin de campaña y protección del botín!
                         dumboQuarantineEndTime = (QuarantineMinutes > 0) ? Time[0].AddMinutes(QuarantineMinutes) : DateTime.MinValue;
-                        Print(string.Format("*************************************************************************************************************\n" +
+                        PrintAndBuffer(string.Format("*************************************************************************************************************\n" +
                                             "{0} - [EQUIPO DUMBO v{1} | ¡SL ALCANZADO EN RELEVO T{2}!] Salida: {3:C2} USD.\n" +
                                             ">>> FIN DE CAMPAÑA: Cuarentena {4} min (gobernado por barras). Ganancias acumuladas protegidas en el bolsillo.\n" +
                                             "*************************************************************************************************************",
                             Time[0], STRATEGY_VERSION, currentTicketNumber, pnl, QuarantineMinutes));
+                        ExportPendingDumboTradesForJournal(currentTicketNumber);
                         lastCompletedTicket = 0;
                         currentTicketNumber = 0;
                         hasPriceBeenInsideChannel = false; // v5.2: Exige volver al puerto antes de nuevo intento
@@ -513,11 +569,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EnterLong(Contracts, entryName);
                 ExitLongLimit(Contracts, currentTpPriceGlobal, exitName, entryName);
 
-                Print(string.Format("*************************************************************************************************************\n" +
+                if (journalExporter != null) journalExporter.BeginCampaignCapture();
+                PrintAndBuffer(string.Format("*************************************************************************************************************\n" +
                                     "{0} - [EQUIPO DUMBO v{1} | ¡PASÓ EL TESTIGO! RELEVO ALCISTA T{2} DISPARADO]\n" +
                                     ">>> DETALLE: Entrada: {3:F2} | TP Limit: {4:F2} (+${5:F0} USD / {6}tk) | SL Escalonado: {7:F2} [{8}] | Distancia: +{9:F1}tk\n" +
                                     "*************************************************************************************************************",
                     Time[0], STRATEGY_VERSION, ticketNumber, entryPriceGlobal, currentTpPriceGlobal, effectiveTargetDollars, tpTicks, currentSlPriceGlobal, stagedDetail, currentDist));
+                CaptureDumboEntrySnapshot(ticketNumber, MarketPosition.Long, currentDist, 0.0, 0.0, 0.0, Math.Abs(entryPriceGlobal - currentSlPriceGlobal) / TickSize, 0);
             }
             else if (direction == MarketPosition.Short)
             {
@@ -542,11 +600,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EnterShort(Contracts, entryName);
                 ExitShortLimit(Contracts, currentTpPriceGlobal, exitName, entryName);
 
-                Print(string.Format("*************************************************************************************************************\n" +
+                if (journalExporter != null) journalExporter.BeginCampaignCapture();
+                PrintAndBuffer(string.Format("*************************************************************************************************************\n" +
                                     "{0} - [EQUIPO DUMBO v{1} | ¡PASÓ EL TESTIGO! RELEVO BAJISTA T{2} DISPARADO]\n" +
                                     ">>> DETALLE: Entrada: {3:F2} | TP Limit: {4:F2} (+${5:F0} USD / {6}tk) | SL Escalonado: {7:F2} [{8}] | Distancia: +{9:F1}tk\n" +
                                     "*************************************************************************************************************",
                     Time[0], STRATEGY_VERSION, ticketNumber, entryPriceGlobal, currentTpPriceGlobal, effectiveTargetDollars, tpTicks, currentSlPriceGlobal, stagedDetail, currentDist));
+                CaptureDumboEntrySnapshot(ticketNumber, MarketPosition.Short, currentDist, 0.0, 0.0, 0.0, Math.Abs(currentSlPriceGlobal - entryPriceGlobal) / TickSize, 0);
             }
         }
 
@@ -588,7 +648,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     if (emaDistFromBigBandTicks < MinEmaDistanceFromBigBandTicks)
                     {
-                        Print(string.Format("{0} - [EQUIPO DUMBO v{1} | BLOQUEO EMA200 T1 LONG] Distancia EMA200 a Banda 3.5 Inferior ({2:F1}tk) < Mínimo ({3:F1}tk).",
+                        lastEma10tkBlockedBar  = CurrentBar;
+                        lastEma10tkBlockedDist = emaDistFromBigBandTicks;
+                        PrintAndBuffer(string.Format("{0} - [EQUIPO DUMBO v{1} | BLOQUEO EMA200 T1 LONG] Distancia EMA200 a Banda 3.5 Inferior ({2:F1}tk) < Mínimo ({3:F1}tk).",
                             Time[0], STRATEGY_VERSION, emaDistFromBigBandTicks, MinEmaDistanceFromBigBandTicks));
                         return;
                     }
@@ -623,7 +685,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     if (emaDistFromBigBandTicks < MinEmaDistanceFromBigBandTicks)
                     {
-                        Print(string.Format("{0} - [EQUIPO DUMBO v{1} | BLOQUEO EMA200 T1 SHORT] Distancia EMA200 a Banda 3.5 Superior ({2:F1}tk) < Mínimo ({3:F1}tk).",
+                        lastEma10tkBlockedBar  = CurrentBar;
+                        lastEma10tkBlockedDist = emaDistFromBigBandTicks;
+                        PrintAndBuffer(string.Format("{0} - [EQUIPO DUMBO v{1} | BLOQUEO EMA200 T1 SHORT] Distancia EMA200 a Banda 3.5 Superior ({2:F1}tk) < Mínimo ({3:F1}tk).",
                             Time[0], STRATEGY_VERSION, emaDistFromBigBandTicks, MinEmaDistanceFromBigBandTicks));
                         return;
                     }
@@ -656,13 +720,15 @@ namespace NinjaTrader.NinjaScript.Strategies
             EnterLong(Contracts, "Dumbo_Long_T1");
             ExitLongLimit(Contracts, currentTpPriceGlobal, "Exit_Dumbo_TP_T1", "Dumbo_Long_T1");
 
-            Print(string.Format("*************************************************************************************************************\n" +
+            if (journalExporter != null) journalExporter.BeginCampaignCapture();
+            PrintAndBuffer(string.Format("*************************************************************************************************************\n" +
                                 "{0} - [EQUIPO DUMBO v{1} | ¡DESPEGUE TICKET 1 ALCISTA DISPARADO!] Separación: +{2:F1}tk (mín {3}tk).\n" +
                                 ">>> DETALLE: Entrada: {4:F2} | TP Limit: {5:F2} (+${6:F0} USD / {7}tk) | SL Midline: {8:F2} (Banda Media -{9}tk) | Gatillo: " + GetTriggerBandName() + " | EMA200 Abismo: {10}b (Dist Banda 3.5: {17:F1}tk)\n" +
                                 ">>> AUDITORÍA TEMA 9: [tema9[0]: {11:F2} | tema9[1]: {12:F2} | tema9[{13}]: {14:F2} | Slope: {15:F2}tk | RequireTemaSlope: {16}]\n" +
                                 "*************************************************************************************************************",
                 Time[0], STRATEGY_VERSION, separationTicks, MinSeparationFromBand35Ticks, entryPriceGlobal, currentTpPriceGlobal, effectiveTpDollars, tpTicks, currentSlPriceGlobal, SlBufferTicks, barsEmaBelowOppositeCount,
                 tema9[0], tema9[1], TemaSlopeLookback, tema9[TemaSlopeLookback], temaSlope, RequireTemaSlope, emaDistFromBigBandTicks));
+            CaptureDumboEntrySnapshot(1, MarketPosition.Long, separationTicks, emaDistFromBigBandTicks, emaSlope, temaSlope, Math.Abs(entryPriceGlobal - currentSlPriceGlobal) / TickSize, barsEmaBelowOppositeCount);
         }
 
         // =================================================================================================
@@ -686,13 +752,15 @@ namespace NinjaTrader.NinjaScript.Strategies
             EnterShort(Contracts, "Dumbo_Short_T1");
             ExitShortLimit(Contracts, currentTpPriceGlobal, "Exit_Dumbo_TP_T1", "Dumbo_Short_T1");
 
-            Print(string.Format("*************************************************************************************************************\n" +
+            if (journalExporter != null) journalExporter.BeginCampaignCapture();
+            PrintAndBuffer(string.Format("*************************************************************************************************************\n" +
                                 "{0} - [EQUIPO DUMBO v{1} | ¡DESPEGUE TICKET 1 BAJISTA DISPARADO!] Separación: +{2:F1}tk (mín {3}tk).\n" +
                                 ">>> DETALLE: Entrada: {4:F2} | TP Limit: {5:F2} (+${6:F0} USD / {7}tk) | SL Midline: {8:F2} (Banda Media +{9}tk) | Gatillo: " + GetTriggerBandName() + " | EMA200 Abismo: {10}b (Dist Banda 3.5: {17:F1}tk)\n" +
                                 ">>> AUDITORÍA TEMA 9: [tema9[0]: {11:F2} | tema9[1]: {12:F2} | tema9[{13}]: {14:F2} | Slope: {15:F2}tk | RequireTemaSlope: {16}]\n" +
                                 "*************************************************************************************************************",
                 Time[0], STRATEGY_VERSION, separationTicks, MinSeparationFromBand35Ticks, entryPriceGlobal, currentTpPriceGlobal, effectiveTpDollars, tpTicks, currentSlPriceGlobal, SlBufferTicks, barsEmaAboveOppositeCount,
                 tema9[0], tema9[1], TemaSlopeLookback, tema9[TemaSlopeLookback], temaSlope, RequireTemaSlope, emaDistFromBigBandTicks));
+            CaptureDumboEntrySnapshot(1, MarketPosition.Short, separationTicks, emaDistFromBigBandTicks, emaSlope, temaSlope, Math.Abs(currentSlPriceGlobal - entryPriceGlobal) / TickSize, barsEmaAboveOppositeCount);
         }
 
         // =================================================================================================
@@ -744,7 +812,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (Close[0] <= currentSlPriceGlobal || Low[0] <= currentSlPriceGlobal)
                 {
                     ExitLong(slExitName, entryName);
-                    Print(string.Format("{0} - [EQUIPO DUMBO v{1} | SL ALCANZADO] Long T{2} cerrado a {3:F2} (Nivel SL: {4:F2})",
+                    PrintAndBuffer(string.Format("{0} - [EQUIPO DUMBO v{1} | SL ALCANZADO] Long T{2} cerrado a {3:F2} (Nivel SL: {4:F2})",
                         Time[0], STRATEGY_VERSION, currentTicketNumber, Close[0], currentSlPriceGlobal));
                 }
             }
@@ -782,7 +850,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (Close[0] >= currentSlPriceGlobal || High[0] >= currentSlPriceGlobal)
                 {
                     ExitShort(slExitName, entryName);
-                    Print(string.Format("{0} - [EQUIPO DUMBO v{1} | SL ALCANZADO] Short T{2} cerrado a {3:F2} (Nivel SL: {4:F2})",
+                    PrintAndBuffer(string.Format("{0} - [EQUIPO DUMBO v{1} | SL ALCANZADO] Short T{2} cerrado a {3:F2} (Nivel SL: {4:F2})",
                         Time[0], STRATEGY_VERSION, currentTicketNumber, Close[0], currentSlPriceGlobal));
                 }
             }
@@ -1235,6 +1303,195 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(20, 300)]
         [Display(Name = "Periodo EMA Gravedad", GroupName = "10. Canales e Indicadores Técnicos", Order = 4)]
         public int EmaPeriod { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Exportar a Journal Web", Description = "Checkbox maestro de solo lectura: true = envía trades y días $0.00 al Journal Web automáticamente (por defecto FALSE para no contaminar pruebas experimentales).", GroupName = "11. Integración Journal Web", Order = 1)]
+        public bool EnableJournalExport { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "URL Ingest HTTP", Description = "Endpoint HTTP de TradingJournalWeb (por defecto http://localhost:3000/api/ingest).", GroupName = "11. Integración Journal Web", Order = 2)]
+        public string JournalEndpointUrl { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Carpeta Respaldo Inbox", Description = "Carpeta local donde se guardan JSON si el servidor Web está apagado.", GroupName = "11. Integración Journal Web", Order = 3)]
+        public string JournalInboxPath { get; set; }
+        #endregion
+
+        #region Integración Solo Lectura con Journal Web (Opción B + C)
+        /// <summary>
+        /// Imprime en el Output de NT8 y alimenta el buffer de log del exportador sin afectar el cálculo en barra.
+        /// </summary>
+        private void PrintAndBuffer(string message)
+        {
+            Print(message);
+            if (journalExporter != null)
+            {
+                journalExporter.AppendLogLine(message);
+            }
+        }
+
+        /// <summary>
+        /// Captura los parámetros activos de la sesión para documentar con qué calibración corrió la estrategia.
+        /// </summary>
+        private Dictionary<string, object> BuildJournalSessionParameters()
+        {
+            return new Dictionary<string, object>
+            {
+                { "Contracts", Contracts },
+                { "StartTime", StartTime },
+                { "StopEntriesTime", StopEntriesTime },
+                { "ForceCloseTime", ForceCloseTime },
+                { "BandaGatillo", BandaGatillo.ToString() },
+                { "FloatingBarsRequired", FloatingBarsRequired },
+                { "MinBarPctInsideChannel", MinBarPctInsideChannel },
+                { "MinSeparationFromBand35Ticks", MinSeparationFromBand35Ticks },
+                { "MinBarsEmaOpposite", MinBarsEmaOpposite },
+                { "MinEmaDistanceFromBigBandTicks", MinEmaDistanceFromBigBandTicks },
+                { "RequireEmaSlope", RequireEmaSlope },
+                { "RequireTemaSlope", RequireTemaSlope },
+                { "SlBufferTicks", SlBufferTicks },
+                { "RelayCooldownBars", RelayCooldownBars },
+                { "RelayMinDistanceTicks", RelayMinDistanceTicks },
+                { "RelayLateMinDistanceTicks", RelayLateMinDistanceTicks },
+                { "QuarantineMinutes", QuarantineMinutes },
+                { "MaxCatastrophicStopTicks", MaxCatastrophicStopTicks }
+            };
+        }
+
+        /// <summary>
+        /// Guarda la fotografía técnica de contexto al instante del disparo y calcula únicamente auto-tags objetivos.
+        /// </summary>
+        private void CaptureDumboEntrySnapshot(
+            int ticketNumber,
+            MarketPosition dir,
+            double separationTicks,
+            double emaDistFromBigBandTicks,
+            double emaSlope,
+            double temaSlope,
+            double slRiskTicks,
+            int barsInAbyss)
+        {
+            if (journalExporter == null || !journalExporter.Enabled)
+                return;
+
+            double midlineSlope = (CurrentBar >= 3) ? (keltnerBig.Midline[0] - keltnerBig.Midline[3]) / 3.0 : 0.0;
+            bool isLong = (dir == MarketPosition.Long);
+            bool recentEma10tk = (ticketNumber == 1 && (CurrentBar - lastEma10tkBlockedBar) <= 15);
+
+            activeCampaignTelemetry = new Dictionary<string, object>
+            {
+                { "ticketNumber", ticketNumber },
+                { "triggerBand", GetTriggerBandName() },
+                { "separationTicks", Math.Round(separationTicks, 2) },
+                { "emaDistanceFromBigBandTicks", Math.Round(emaDistFromBigBandTicks, 2) },
+                { "barsInAbyss", barsInAbyss },
+                { "emaSlope", Math.Round(emaSlope, 4) },
+                { "temaSlope", Math.Round(temaSlope, 4) },
+                { "midlineSlope3b", Math.Round(midlineSlope, 4) },
+                { "slRiskTicks", Math.Round(slRiskTicks, 1) },
+                { "cameAfterEma10tkBlock", recentEma10tk },
+                { "lastEmaBlockDistTicks", recentEma10tk ? Math.Round(lastEma10tkBlockedDist, 1) : 0.0 }
+            };
+
+            // Solo auto-tags objetivos de contexto (sin duplicar salidas ni etiquetas humanas post-trade)
+            List<string> tags = new List<string>();
+            if (recentEma10tk)
+                tags.Add("#ema-10tk-tardio");
+            if (ticketNumber == 1 && separationTicks >= MinSeparationFromBand35Ticks && separationTicks < MinSeparationFromBand35Ticks + 2.0)
+                tags.Add("#sep-12tk");
+            if (ticketNumber == 1 && barsInAbyss >= 80)
+                tags.Add("#extendido-40b");
+            if (ticketNumber >= 2 && slRiskTicks >= 28.0)
+                tags.Add("#relevo-sl-ancho");
+            if ((isLong && midlineSlope < 0) || (!isLong && midlineSlope > 0))
+                tags.Add("#midline-en-contra");
+
+            activeCampaignAutoTags = tags;
+            activeCampaignContextNote = string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                "[Auto NT8 · Dumbo v{0}] Ticket {1} {2} | Gatillo: {3} (+{4:F1}tk) | SL inicial: {5:F1}tk | Midline pend: {6:+0.000;-0.000;0.000}{7}.",
+                STRATEGY_VERSION,
+                ticketNumber,
+                isLong ? "LONG" : "SHORT",
+                GetTriggerBandName(),
+                separationTicks,
+                slRiskTicks,
+                midlineSlope,
+                ticketNumber == 1
+                    ? string.Format(System.Globalization.CultureInfo.InvariantCulture, " | EMA-B3.5: {0:F1}tk ({1}b)", emaDistFromBigBandTicks, barsInAbyss)
+                    : string.Empty);
+        }
+
+        /// <summary>
+        /// Toma las patas cerradas oficiales desde SystemPerformance.AllTrades y despacha la campaña al Journal Web.
+        /// </summary>
+        private void ExportPendingDumboTradesForJournal(int ticketHint = 0)
+        {
+            if (journalExporter == null || !journalExporter.Enabled || State != State.Realtime)
+                return;
+            if (SystemPerformance == null || SystemPerformance.AllTrades == null)
+                return;
+            if (SystemPerformance.AllTrades.Count <= lastJournalExportedTradeCount)
+                return;
+
+            for (int i = lastJournalExportedTradeCount; i < SystemPerformance.AllTrades.Count; i++)
+            {
+                Trade t = SystemPerformance.AllTrades[i];
+                if (t == null || t.Entry == null || t.Exit == null)
+                    continue;
+
+                string dirStr = (t.Entry.MarketPosition == MarketPosition.Short) ? "SHORT" : "LONG";
+                int bars = Math.Max(0, t.Exit.BarIndex - t.Entry.BarIndex);
+
+                JournalLegRecord leg = new JournalLegRecord
+                {
+                    EntryName  = string.IsNullOrWhiteSpace(t.Entry.Name) ? ("Dumbo_" + dirStr) : t.Entry.Name,
+                    ExitName   = string.IsNullOrWhiteSpace(t.Exit.Name) ? "Exit_Dumbo" : t.Exit.Name,
+                    Qty        = Math.Max(1, t.Quantity),
+                    EntryPrice = t.Entry.Price,
+                    ExitPrice  = t.Exit.Price,
+                    EntryTime  = t.Entry.Time,
+                    ExitTime   = t.Exit.Time,
+                    NetPnl     = t.ProfitCurrency,
+                    Commission = t.Commission + t.Fee,
+                    Bars       = bars,
+                    Mae        = t.MaeCurrency,
+                    Mfe        = t.MfeCurrency
+                };
+
+                string fullRawLog = journalExporter.ConsumeCampaignLog();
+                string autoNote = string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    "{0}\nResultado: {1} ({2:+$0.00;-$0.00;$0.00} USD netos) | Com: ${3:F2} | MAE: ${4:F2} / MFE: ${5:F2} | {6} barras.",
+                    string.IsNullOrEmpty(activeCampaignContextNote)
+                        ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "[Auto NT8 · Dumbo v{0}] {1} {2}", STRATEGY_VERSION, leg.EntryName, dirStr)
+                        : activeCampaignContextNote,
+                    leg.ExitName,
+                    leg.NetPnl,
+                    leg.Commission,
+                    leg.Mae,
+                    leg.Mfe,
+                    leg.Bars);
+
+                JournalCampaignData camp = new JournalCampaignData
+                {
+                    SetupName   = "Dumbo",
+                    Direction   = dirStr,
+                    Legs        = new List<JournalLegRecord> { leg },
+                    Telemetry   = activeCampaignTelemetry,
+                    RawLog      = fullRawLog,
+                    Tags        = activeCampaignAutoTags != null ? new List<string>(activeCampaignAutoTags) : new List<string>(),
+                    TraderNotes = autoNote
+                };
+
+                journalExporter.ExportCampaignAsync(camp, true);
+                activeCampaignTelemetry   = null;
+                activeCampaignAutoTags    = new List<string>();
+                activeCampaignContextNote = string.Empty;
+            }
+
+            lastJournalExportedTradeCount = SystemPerformance.AllTrades.Count;
+        }
         #endregion
     }
 }
