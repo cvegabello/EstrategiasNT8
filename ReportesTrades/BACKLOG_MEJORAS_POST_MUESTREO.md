@@ -1,0 +1,91 @@
+# Backlog Maestro de Bugs y Mejoras (Post-Muestreo)
+
+> **Regla de Disciplina Estadística (Activa):**  
+> **NO** modificar reglas de entrada, salida ni filtros en `Tick610_DumboES v5.4` ni en `Tick610_CascadaVegaES v9.0` mientras dure el muestreo Playback (Sep–Dic 2026).  
+> - **Carlos (TradingJournalWeb):** Etiqueta los trades en el Journal con los `#tags` correspondientes cuando aparezcan.  
+> - **Antigravity (Este documento):** Registra aquí cada bug técnico, ubicación en código, evidencia por fecha y candidato de prueba **A/B** para implementar de forma ordenada en **`Dumbo v5.5`**, **`CascadaVega v9.1`** y **`TradingJournalWeb`**.
+
+---
+
+## 1. `Tick610_DumboES` (`v5.4` → futura `v5.5`)
+
+### BUG-D1 — Trailing SL positivo clasificado falsamente como TP (`#bug-sl-falso-tp`)
+- **Severidad:** Alta (silencioso hoy, peligroso si se agrega BE/Trailing sobre Banda 1.75).
+- **Código exacto:** [`Tick610_DumboES.cs#L391`](../../Strategies/Tick610/Tick610_DumboES.cs#L391) dentro de [`VerificarCierreDeTrades()`](../../Strategies/Tick610/Tick610_DumboES.cs#L381-L447):
+  ```csharp
+  bool isTp = exitName.IndexOf("TP", StringComparison.OrdinalIgnoreCase) >= 0 || pnl > 0;
+  ```
+- **Qué ocurre:** Cuando `Dumbo_Long_T1` (o `Short`) dura suficientes barras como para que la Midline supere el precio de entrada y luego toca `Exit_Dumbo_SL_T1` en ganancia (`pnl > 0`), `exitName` **no** contiene `"TP"`, pero `|| pnl > 0` fuerza `isTp = true`.
+- **Consecuencias:**
+  1. Imprime un log falso de `¡PUM, COBRADO TICKET 1! POSTA EN MANO: Relevo T2 acechando pacientemente`.
+  2. Activa `waitingForNextRelay = true` e `isWaveActive = true` tras un Stop Loss (y si `QuarantineMinutes > 0`, dispara cuarentena de fin de campaña al evaluar `enteredChannel` en `EvaluarSiguienteRelevo()`, cuando la regla de SL en `T1` dice no entrar en cuarentena).
+  3. **Riesgo futuro en `v5.5`:** Si implementamos BE / trailing de ganancia en `T1` por encima de `Banda 1.75`, un SL en ganancia seguiría fuera del canal y **dispararía un `T2` falso** después de haber sido sacado por SL.
+- **Evidencia observada:** `2026-12-17` trades `#8` (`11:41:17`, `Exit_Dumbo_SL_T1` `+$7.45`) y `#9` (`13:00:12`, `Exit_Dumbo_SL_T1` `+$2.45`). En ambos el `T2` fue cancelado por `enteredChannel = true` porque el SL en Midline ya estaba dentro de la Banda `1.75`.
+- **Corrección propuesta (`v5.5`):** Quitar `|| pnl > 0` y evaluar únicamente `exitName.IndexOf("TP", StringComparison.OrdinalIgnoreCase) >= 0`.
+
+### BUG-D2 — Contador de "Puerto" activo antes de las `09:35:00` (`#bug-puerto`)
+- **Código exacto:** [`Tick610_DumboES.cs#L308`](../../Strategies/Tick610/Tick610_DumboES.cs#L308) y [`UpdateMarketCounters()`](../../Strategies/Tick610/Tick610_DumboES.cs#L888-L955).
+- **Qué ocurre:** `UpdateMarketCounters()` se ejecuta antes de validar `currentTime < StartTime`, por lo que `hasPriceBeenInsideChannel` (y los contadores de barras flotantes) pueden cargarse con velas del pre-market y disparar un `T1` inmediato al abrir las `09:35:00`.
+- **Evidencia observada:** `2026-10-07` y `2026-10-30` (`+99.3tk`, `-$37.55`).
+- **Corrección propuesta (`v5.5`):** Resetear / congelar `hasPriceBeenInsideChannel` y contadores de flotación fuera de ventana RTH (`currentTime < StartTime || currentTime >= ForceCloseTime`). *(Nota: confirmar en A/B si el conteo `EMA200` en abismo de 40 barras sí debe seguir alimentándose del pre-market).*
+
+### MEJORA-D1 — Gestión dinámica en `T1` tras MFE alto o día `>= +$100 USD` (`#mfe-alto-t1-plus100`)
+- **Contexto / Idea de Carlos (`2026-12-17`):** En jornadas donde el día ya va con acumulado positivo fuerte (`>= +$100 USD`) y `T1` alcanza un MFE alto (`+$42.50` / `34tk` o `+$52.50` / `42tk`) sin llegar a los `48tk` de TP, se termina devolviendo casi toda la ganancia al SL de la Midline.
+- **Evidencia observada:** `2026-12-17` trades `#8` (`MFE $52.50 -> +$7.45`) y `#9` (`MFE $42.50 -> +$2.45`).
+- **Hipótesis para A/B Test (`v5.5`):**
+  - *Variante A:* Reducir `Ticket1Tp` de `48tk` (`$60`) a `40tk` (`$50`) cuando el PnL diario supere `+$100 USD`.
+  - *Variante B:* Activar candado de ganancia / BE dinámico (`T1` pasa SL a `entrada + X ticks` o trailing al superar `MFE >= 32–36tk`). *(Requiere BUG-D1 corregido primero).*
+
+### MEJORA-D2 — Tope / Escala del SL en Relevos `T2` y `T3` (`#relevo-sl-ancho`)
+- **Código exacto:** [`EjecutarRelevo()`](../../Strategies/Tick610/Tick610_DumboES.cs#L546-L569).
+- **Qué ocurre:** En `T2` y `T3` el SL se ancla en `Banda Azul 1.75 +/- 1tk` buscando un TP fijo de `24tk` (`$30 USD`), pero cuando el precio está muy despegado del canal el riesgo real puede superar `50+ ticks` (`-$60` a `-$68 USD`).
+- **Evidencia observada:** `2026-12-10` (`-$68.80`) y `2026-12-14` (`-$60.05`).
+- **Hipótesis para A/B Test (`v5.5`):** Evaluar tope máximo específico para SL de relevos `T2/T3` (ej. `32–40tk`) o filtro de distancia máxima permitida vs TP de `24tk`.
+
+### MEJORA-D3 — `T1` sobreextendido y umbral `MinBarsEmaOpposite = 40` (`#t1-sobreextendido`)
+- **Código exacto:** [`MinBarsEmaOpposite = 40`](../../Strategies/Tick610/Tick610_DumboES.cs#L178) y [`EvaluarEntradasTicket1()`](../../Strategies/Tick610/Tick610_DumboES.cs#L622-L690).
+- **Tensión detectada en la muestra:**
+  - *Riesgo:* Algunas entradas `T1` muy tardías/extendidas fallaron (`2026-10-27` `-$23.80` a `+29.5tk`, `2026-12-14` `-$47.55` a `+54.2tk`).
+  - *Beneficio a proteger:* La megacampaña del `2026-11-05` nació con un `T1` a `+63.2tk` (`+$54.95`) que encadenó relevos `T1..T7` (`+$462.65` ese día).
+- **Hipótesis para A/B Test (`v5.5`):** Probar `MinBarsEmaOpposite` (`40` vs `15–20` barras) y/o `MaxSeparationT1` midiendo el impacto neto sin sacrificar días tendenciales tipo `Nov 5`.
+
+### MEJORA-D4 — Confirmación de color de vela gatillo en `T1` (`#vela4-color-contra`)
+- **Evidencia observada:** `2026-12-16 14:10` (`-$46.30`), compra `T1 Long` sobre vela roja cayendo desde techo extremo mientras `TEMA9` aún mantenía pendiente positiva por rezago.
+- **Hipótesis para A/B Test (`v5.5`):** Exigir vela de cierre a favor de la dirección (`Close[0] > Open[0]` en Long, `Close[0] < Open[0]` en Short) al disparar `T1`.
+
+---
+
+## 2. `Tick610_CascadaVegaES` (`v9.0` → futura `v9.1`)
+
+### MEJORA-C1 — 5ta barra de confirmación y color de vela en `Ratchet` (`#vela5-color-contra` / `#vela4-color-contra`)
+- **Evidencia observada:**
+  - `#vela5-color-contra` en la auditoría acumulada de Octubre mostró `11` campañas con `18.2%` WR, PF `0.40` y `-$153.40` netos.
+  - `#vela4-color-contra` registró pérdidas como `2026-12-10` (`-$65.10`) y `2026-12-16` (`-$23.80`), frente a excepciones como `2026-10-26` (`+$14.90`).
+- **Nota de auditoría gráfica:** En `Calculate.OnBarClose`, NinjaTrader dibuja la flecha de ejecución sobre la barra `N+1` (apertura siguiente), mientras la vela gatillo evaluada por código es la barra `N`.
+- **Hipótesis para A/B Test (`v9.1`):** Comparar exigir `5ta` barra y/o color de última vela a favor del trade frente a la configuración actual `v9.0`.
+
+### MEJORA-C2 — Proximidad peligrosa a la Midline (`#midline-cerca` vs `#midline-en-contra`)
+- **Evidencia observada:**
+  - Trades extremos con `#midline-en-contra` suave pero con espacio libre sí pagaron grande (`2026-09-30 +$88.65`, `2026-10-30 +$83.65`).
+  - La fuga real aparece cuando el disparo queda **pegado a la Midline** (`#midline-cerca`, `<= 3tk`): `0%` WR (`-$80.25` en el cubo analítico + `2026-12-16 -$16.30` a `+1.6tk`).
+- **Hipótesis para A/B Test (`v9.1`):** Exigir distancia mínima libre en ticks hasta la Midline (`> 3–4tk`) antes de disparar en `Ratchet`.
+
+### MEJORA-C3 — Umbral mínimo adverso antes de ejecutar `AbortoCuna` (`#aborto-cuna-perjudico`)
+- **Código exacto:** [`Tick610_CascadaVegaES.cs#L2925-L2944`](../../Strategies/Tick610/Tick610_CascadaVegaES.cs#L2925-L2944) (Long) y [`#L3651-L3670`](../../Strategies/Tick610/Tick610_CascadaVegaES.cs#L3651-L3670) (Short).
+- **Evidencia observada:** Los `AbortoCuna` perjudiciales (`2026-10-29`, `2026-12-11`) cortaron ruido minúsculo de apenas `3.0 ticks` (`-$10.10`), mientras que los abortos que realmente salvaron cuentas ocurrían con retrocesos de `10–13+ ticks`.
+- **Hipótesis para A/B Test (`v9.1`):** En lugar de `Close[0] < entryPrice` (1 tick en contra ya habilita el aborto), exigir un retroceso mínimo adverso (ej. `>= 5–6 ticks`) para filtrar el ruido normal del nacimiento del trade.
+
+### MEJORA-C4 — `RatchetMaxSlTicks = 24` dejando el SL delante del Swing (`#sl-bajo-swing`)
+- **Código exacto:** [`RatchetMaxSlTicks = 24`](../../Strategies/Tick610/Tick610_CascadaVegaES.cs#L291).
+- **Evidencia observada:** `2026-12-14 12:41` (`-$30.05`): el swing estaba a `28tk` y el tope fijo de `24tk` colocó el SL por delante del doble techo/suelo estructural.
+- **Hipótesis para A/B Test (`v9.1`):** Evaluar si conviene descartar setups cuya separación al swing supere `24tk` o ampliar ligeramente el tope estructural cuando el swing quede justo en `25–28tk`.
+
+### CONFIG-C5 — Evaluación horaria / `UseTier1LunchCutoff`
+- **Código exacto:** [`UseTier1LunchCutoff`](../../Strategies/Tick610/Tick610_CascadaVegaES.cs#L358).
+- **Estado actual:** Apagado intencionalmente durante el muestreo para recopilar data real de la tarde. Al cerrar las pruebas de Sep–Dic, revisar el cubo **Por Hora del Día** de `CascadaVega v9.0` para decidir si se activa o se mantiene por horario.
+
+---
+
+## 3. `TradingJournalWeb` (Mejoras UX pendientes "para después")
+
+1. **Selector de granularidad en gráfico `PnL por Día`:** Permitir cambiar la vista del gráfico entre **`Día | Semana | Mes | Q | Semestre | Año`** (igual que ya existe en el Cubo Analítico por Tiempo).
