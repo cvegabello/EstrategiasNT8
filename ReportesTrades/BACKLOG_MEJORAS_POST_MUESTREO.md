@@ -11,7 +11,7 @@
 
 ### BUG-D1 — Trailing SL positivo clasificado falsamente como TP (`#bug-sl-falso-tp`)
 - **Severidad:** Alta (silencioso hoy, peligroso si se agrega BE/Trailing sobre Banda 1.75).
-- **Código exacto:** [`Tick610_DumboES.cs#L391`](../../Strategies/Tick610/Tick610_DumboES.cs#L391) dentro de [`VerificarCierreDeTrades()`](../../Strategies/Tick610/Tick610_DumboES.cs#L381-L447):
+- **Código exacto:** [`Tick610_DumboES.cs#L391`](../Strategies/Tick610/Tick610_DumboES.cs#L391) dentro de [`VerificarCierreDeTrades()`](../Strategies/Tick610/Tick610_DumboES.cs#L381-L447):
   ```csharp
   bool isTp = exitName.IndexOf("TP", StringComparison.OrdinalIgnoreCase) >= 0 || pnl > 0;
   ```
@@ -24,7 +24,7 @@
 - **Corrección propuesta (`v5.5`):** Quitar `|| pnl > 0` y evaluar únicamente `exitName.IndexOf("TP", StringComparison.OrdinalIgnoreCase) >= 0`.
 
 ### BUG-D2 — Contador de "Puerto" activo antes de las `09:35:00` (`#bug-puerto`)
-- **Código exacto:** [`Tick610_DumboES.cs#L308`](../../Strategies/Tick610/Tick610_DumboES.cs#L308) y [`UpdateMarketCounters()`](../../Strategies/Tick610/Tick610_DumboES.cs#L888-L955).
+- **Código exacto:** [`Tick610_DumboES.cs#L308`](../Strategies/Tick610/Tick610_DumboES.cs#L308) y [`UpdateMarketCounters()`](../Strategies/Tick610/Tick610_DumboES.cs#L888-L955).
 - **Qué ocurre:** `UpdateMarketCounters()` se ejecuta antes de validar `currentTime < StartTime`, por lo que `hasPriceBeenInsideChannel` (y los contadores de barras flotantes) pueden cargarse con velas del pre-market y disparar un `T1` inmediato al abrir las `09:35:00`.
 - **Evidencia observada:** `2026-10-07` y `2026-10-30` (`+99.3tk`, `-$37.55`).
 - **Corrección propuesta (`v5.5`):** Resetear / congelar `hasPriceBeenInsideChannel` y contadores de flotación fuera de ventana RTH (`currentTime < StartTime || currentTime >= ForceCloseTime`). *(Nota: confirmar en A/B si el conteo `EMA200` en abismo de 40 barras sí debe seguir alimentándose del pre-market).*
@@ -37,13 +37,13 @@
   - *Variante B:* Activar candado de ganancia / BE dinámico (`T1` pasa SL a `entrada + X ticks` o trailing al superar `MFE >= 32–36tk`). *(Requiere BUG-D1 corregido primero).*
 
 ### MEJORA-D2 — Tope / Escala del SL en Relevos `T2` y `T3` (`#relevo-sl-ancho`)
-- **Código exacto:** [`EjecutarRelevo()`](../../Strategies/Tick610/Tick610_DumboES.cs#L546-L569).
+- **Código exacto:** [`EjecutarRelevo()`](../Strategies/Tick610/Tick610_DumboES.cs#L546-L569).
 - **Qué ocurre:** En `T2` y `T3` el SL se ancla en `Banda Azul 1.75 +/- 1tk` buscando un TP fijo de `24tk` (`$30 USD`), pero cuando el precio está muy despegado del canal el riesgo real puede superar `50+ ticks` (`-$60` a `-$68 USD`).
 - **Evidencia observada:** `2026-12-10` (`-$68.80`) y `2026-12-14` (`-$60.05`).
 - **Hipótesis para A/B Test (`v5.5`):** Evaluar tope máximo específico para SL de relevos `T2/T3` (ej. `32–40tk`) o filtro de distancia máxima permitida vs TP de `24tk`.
 
 ### MEJORA-D3 — `T1` sobreextendido y umbral `MinBarsEmaOpposite = 40` (`#t1-sobreextendido`)
-- **Código exacto:** [`MinBarsEmaOpposite = 40`](../../Strategies/Tick610/Tick610_DumboES.cs#L178) y [`EvaluarEntradasTicket1()`](../../Strategies/Tick610/Tick610_DumboES.cs#L622-L690).
+- **Código exacto:** [`MinBarsEmaOpposite = 40`](../Strategies/Tick610/Tick610_DumboES.cs#L178) y [`EvaluarEntradasTicket1()`](../Strategies/Tick610/Tick610_DumboES.cs#L622-L690).
 - **Tensión detectada en la muestra:**
   - *Riesgo:* Algunas entradas `T1` muy tardías/extendidas fallaron (`2026-10-27` `-$23.80` a `+29.5tk`, `2026-12-14` `-$47.55` a `+54.2tk`).
   - *Beneficio a proteger:* La megacampaña del `2026-11-05` nació con un `T1` a `+63.2tk` (`+$54.95`) que encadenó relevos `T1..T7` (`+$462.65` ese día).
@@ -71,17 +71,17 @@
 - **Hipótesis para A/B Test (`v9.1`):** Exigir distancia mínima libre en ticks hasta la Midline (`> 3–4tk`) antes de disparar en `Ratchet`.
 
 ### MEJORA-C3 — Umbral mínimo adverso antes de ejecutar `AbortoCuna` (`#aborto-cuna-perjudico`)
-- **Código exacto:** [`Tick610_CascadaVegaES.cs#L2925-L2944`](../../Strategies/Tick610/Tick610_CascadaVegaES.cs#L2925-L2944) (Long) y [`#L3651-L3670`](../../Strategies/Tick610/Tick610_CascadaVegaES.cs#L3651-L3670) (Short).
+- **Código exacto:** [`Tick610_CascadaVegaES.cs#L2925-L2944`](../Strategies/Tick610/Tick610_CascadaVegaES.cs#L2925-L2944) (Long) y [`#L3651-L3670`](../Strategies/Tick610/Tick610_CascadaVegaES.cs#L3651-L3670) (Short).
 - **Evidencia observada:** Los `AbortoCuna` perjudiciales (`2026-10-29`, `2026-12-11`) cortaron ruido minúsculo de apenas `3.0 ticks` (`-$10.10`), mientras que los abortos que realmente salvaron cuentas ocurrían con retrocesos de `10–13+ ticks`.
 - **Hipótesis para A/B Test (`v9.1`):** En lugar de `Close[0] < entryPrice` (1 tick en contra ya habilita el aborto), exigir un retroceso mínimo adverso (ej. `>= 5–6 ticks`) para filtrar el ruido normal del nacimiento del trade.
 
 ### MEJORA-C4 — `RatchetMaxSlTicks = 24` dejando el SL delante del Swing (`#sl-bajo-swing`)
-- **Código exacto:** [`RatchetMaxSlTicks = 24`](../../Strategies/Tick610/Tick610_CascadaVegaES.cs#L291).
+- **Código exacto:** [`RatchetMaxSlTicks = 24`](../Strategies/Tick610/Tick610_CascadaVegaES.cs#L291).
 - **Evidencia observada:** `2026-12-14 12:41` (`-$30.05`): el swing estaba a `28tk` y el tope fijo de `24tk` colocó el SL por delante del doble techo/suelo estructural.
 - **Hipótesis para A/B Test (`v9.1`):** Evaluar si conviene descartar setups cuya separación al swing supere `24tk` o ampliar ligeramente el tope estructural cuando el swing quede justo en `25–28tk`.
 
 ### CONFIG-C5 — Evaluación horaria / `UseTier1LunchCutoff`
-- **Código exacto:** [`UseTier1LunchCutoff`](../../Strategies/Tick610/Tick610_CascadaVegaES.cs#L358).
+- **Código exacto:** [`UseTier1LunchCutoff`](../Strategies/Tick610/Tick610_CascadaVegaES.cs#L358).
 - **Estado actual:** Apagado intencionalmente durante el muestreo para recopilar data real de la tarde. Al cerrar las pruebas de Sep–Dic, revisar el cubo **Por Hora del Día** de `CascadaVega v9.0` para decidir si se activa o se mantiene por horario.
 
 ---
