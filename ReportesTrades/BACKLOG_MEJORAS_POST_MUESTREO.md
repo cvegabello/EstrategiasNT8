@@ -20,7 +20,7 @@
   1. Imprime un log falso de `¡PUM, COBRADO TICKET 1! POSTA EN MANO: Relevo T2 acechando pacientemente`.
   2. Activa `waitingForNextRelay = true` e `isWaveActive = true` tras un Stop Loss (y si `QuarantineMinutes > 0`, dispara cuarentena de fin de campaña al evaluar `enteredChannel` en `EvaluarSiguienteRelevo()`, cuando la regla de SL en `T1` dice no entrar en cuarentena).
   3. **Riesgo futuro en `v5.5`:** Si implementamos BE / trailing de ganancia en `T1` por encima de `Banda 1.75`, un SL en ganancia seguiría fuera del canal y **dispararía un `T2` falso** después de haber sido sacado por SL.
-- **Evidencia observada:** `2026-12-17` trades `#8` (`11:41:17`, `Exit_Dumbo_SL_T1` `+$7.45`) y `#9` (`13:00:12`, `Exit_Dumbo_SL_T1` `+$2.45`). En ambos el `T2` fue cancelado por `enteredChannel = true` porque el SL en Midline ya estaba dentro de la Banda `1.75`.
+- **Evidencia observada:** `2026-12-17` trades `#8` (`11:41:17`, `Exit_Dumbo_SL_T1` `+$7.45`) y `#9` (`13:00:12`, `Exit_Dumbo_SL_T1` `+$2.45`), y `2026-11-06` trade `#3` (`09:51:05`, `Exit_Dumbo_SL_T1` `+$8.70`). En los casos de `12/17` el `T2` fue cancelado por `enteredChannel = true` porque el SL en Midline ya estaba dentro de la Banda `1.75`.
 - **Corrección propuesta (`v5.5`):** Quitar `|| pnl > 0` y evaluar únicamente `exitName.IndexOf("TP", StringComparison.OrdinalIgnoreCase) >= 0`.
 
 ### BUG-D2 — Contador de "Puerto" activo antes de las `09:35:00` (`#bug-puerto`)
@@ -31,10 +31,12 @@
 
 ### MEJORA-D1 — Gestión dinámica en `T1` tras MFE alto o día `>= +$100 USD` (`#mfe-alto-t1-plus100`)
 - **Contexto / Idea de Carlos (`2026-12-17`):** En jornadas donde el día ya va con acumulado positivo fuerte (`>= +$100 USD`) y `T1` alcanza un MFE alto (`+$42.50` / `34tk` o `+$52.50` / `42tk`) sin llegar a los `48tk` de TP, se termina devolviendo casi toda la ganancia al SL de la Midline.
-- **Evidencia observada:** `2026-12-17` trades `#8` (`MFE $52.50 -> +$7.45`) y `#9` (`MFE $42.50 -> +$2.45`).
+- **Evidencia observada:**
+  - `2026-12-17` trades `#8` (`MFE $52.50 -> +$7.45`) y `#9` (`MFE $42.50 -> +$2.45`).
+  - `2026-11-06` trade `#3` (`09:51:05`, `MFE $52.50 -> +$8.70`, `ETD $43.80`) con acumulado previo de apenas `+$41.15` (demuestra que condicionar a `>= +$100` diarios habría dejado por fuera este caso).
 - **Hipótesis para A/B Test (`v5.5`):**
   - *Variante A:* Reducir `Ticket1Tp` de `48tk` (`$60`) a `40tk` (`$50`) cuando el PnL diario supere `+$100 USD`.
-  - *Variante B:* Activar candado de ganancia / BE dinámico (`T1` pasa SL a `entrada + X ticks` o trailing al superar `MFE >= 32–36tk`). *(Requiere BUG-D1 corregido primero).*
+  - *Variante B (Candado / BE+ escalonado por MFE, independiente del PnL diario):* Sin recortar el TP de `48tk`, si `T1` alcanza `MFE >= +32tk` (`$40`) sube SL protector (ej. `+12/+16tk`), y si cruza `MFE >= +40tk` (`$50`) ajusta SL más cerca (ej. `+20/+24tk`). *(Requiere BUG-D1 corregido primero).*
 
 ### MEJORA-D2 — Tope / Escala del SL en Relevos `T2` y `T3` (`#relevo-sl-ancho`)
 - **Código exacto:** [`EjecutarRelevo()`](../Strategies/Tick610/Tick610_DumboES.cs#L546-L569).
