@@ -90,6 +90,18 @@
 - **Evidencia observada (`2026-11-10 09:40:45`):** `Ratchet SHORT` alcanzó **`MFE $56.25` (`+45 ticks` por contrato)**; `C1` cobró `+18tk` (`+$21.20`), pero `C2` salió en `7535.25` (`-12tk` = `-$16.30`) por `TechoMidline`, dejando una jugada de `+45 ticks` en apenas **`+$4.90` netos**.
 - **Hipótesis para A/B Test (`v9.1`):** Cuando el precio ya caminó muy a favor (ej. `MFE >= +32..+36tk`) o conquistó Banda `1.75`, mover el piso protector de `C2` al menos a **Break-Even real (`+0/+2tk`)** o trailing escalonado para no devolver un movimiento ganador hasta pérdida.
 
+### PROPUESTA-C7 — Nueva Idea de Repotencialización: "Extremo a Extremo del Canal Grande" (2 contratos)
+- **Planteamiento de Carlos (`2026-12-18`):** Capturar giros fuertes desde fuera del Canal Grande `3.5` hacia el extremo opuesto del mismo Canal Grande, con estas reglas base en estudio:
+  1. **Swing obligatorio por fuera del Canal Grande `3.5`** (`Swing Low < Lower 3.5` o `Swing High > Upper 3.5`).
+  2. **Confirmación a `4` barras** con la **última vela del color adecuado** a favor (verde Long / roja Short).
+  3. **Ubicación macro de `EMA 200`:** Por fuera del canal pequeño (`1.75`) o por fuera del canal grande (`3.5`).
+  4. **SL inicial en el Swing** (evaluar vs tope actual `RatchetMaxSlTicks = 24`).
+  5. **TP objetivo en el extremo contrario del Canal Grande (`Upper 3.5` / `Lower 3.5`)**, operando `2` contratos con TP escalonado distinto por contrato + SL dinámico.
+- **Por qué hoy `Ratchet v9.0` se pierde casos así:** En [`EvaluateAs3_Ratchet_Long()`](../Strategies/Tick610/Tick610_CascadaVegaES.cs#L1474-L1517), si en la barra 4 el precio ya cruzó la `Midline` (`RatchetRequireOriginZoneOnly = true`) o se despegó más de `47.5%` del ancho del canal (`RatchetMaxSeparationPercent`), el disparo queda descartado.
+- **Casos visuales acumulados (buenos y trampas):**
+  - ✅ **Positivo `2026-12-18 (SIM 10:34–10:39 AM)`:** `Swing Low 7300.25` afuera de `Lower 3.5`, `EMA 200` (`7295–7297`) completamente afuera debajo de `Lower 3.5`, 4ta vela verde → subió hasta `Upper 3.5` (`7319.50+`).
+  - ❌ **Trampa / Comparativo `2026-12-18 (SIM 09:56–09:58 AM)`:** `Swing Low ~7271.50` afuera de `Lower 3.5`, pero `EMA 200` (`7271.73`) solo fuera del canal `1.75` (pegada a `Lower 3.5`), pendiente de canal negativa (`-0.0687`), velas en rojo y rebote débil que falló sin llegar al canal superior.
+
 ### CONFIG-C6 — Evaluación horaria / `UseTier1LunchCutoff`
 - **Código exacto:** [`UseTier1LunchCutoff`](../Strategies/Tick610/Tick610_CascadaVegaES.cs#L358).
 - **Estado actual:** Apagado intencionalmente durante el muestreo para recopilar data real de la tarde. Al cerrar las pruebas de Sep–Dic, revisar el cubo **Por Hora del Día** de `CascadaVega v9.0` para decidir si se activa o se mantiene por horario.
