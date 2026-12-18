@@ -82,7 +82,13 @@
 - **Evidencia observada:** `2026-12-14 12:41` (`-$30.05`): el swing estaba a `28tk` y el tope fijo de `24tk` colocó el SL por delante del doble techo/suelo estructural.
 - **Hipótesis para A/B Test (`v9.1`):** Evaluar si conviene descartar setups cuya separación al swing supere `24tk` o ampliar ligeramente el tope estructural cuando el swing quede justo en `25–28tk`.
 
-### CONFIG-C5 — Evaluación horaria / `UseTier1LunchCutoff`
+### MEJORA-C5 — Fuga de *income* en `C2` (`Exit_Ratchet_TechoMidline` + BE Global con colchón tras MFE alto)
+- **Código exacto:** [`ActivateRatchetGlobalBreakEven()`](../Strategies/Tick610/Tick610_CascadaVegaES.cs#L2503-L2530) y salida [`Exit_Ratchet_TechoMidline`](../Strategies/Tick610/Tick610_CascadaVegaES.cs#L3758-L3799).
+- **Qué ocurre:** Tras cobrar `C1` (`+18tk`), `C2` deja su SL con colchón detrás de la entrada y, si avanza hasta `MFE` gigante sin llegar a Fase Choke/Lower 3.5, `Exit_Ratchet_TechoMidline` puede terminar sacando `C2` en negativo por encima/debajo de la entrada, diluyendo casi toda la ganancia de `C1`.
+- **Evidencia observada (`2026-11-10 09:40:45`):** `Ratchet SHORT` alcanzó **`MFE $56.25` (`+45 ticks` por contrato)**; `C1` cobró `+18tk` (`+$21.20`), pero `C2` salió en `7535.25` (`-12tk` = `-$16.30`) por `TechoMidline`, dejando una jugada de `+45 ticks` en apenas **`+$4.90` netos**.
+- **Hipótesis para A/B Test (`v9.1`):** Cuando el precio ya caminó muy a favor (ej. `MFE >= +32..+36tk`) o conquistó Banda `1.75`, mover el piso protector de `C2` al menos a **Break-Even real (`+0/+2tk`)** o trailing escalonado para no devolver un movimiento ganador hasta pérdida.
+
+### CONFIG-C6 — Evaluación horaria / `UseTier1LunchCutoff`
 - **Código exacto:** [`UseTier1LunchCutoff`](../Strategies/Tick610/Tick610_CascadaVegaES.cs#L358).
 - **Estado actual:** Apagado intencionalmente durante el muestreo para recopilar data real de la tarde. Al cerrar las pruebas de Sep–Dic, revisar el cubo **Por Hora del Día** de `CascadaVega v9.0` para decidir si se activa o se mantiene por horario.
 
