@@ -101,6 +101,7 @@
 - **Casos visuales acumulados (buenos y trampas):**
   - ✅ **Positivo `2026-12-18 (SIM 10:34–10:39 AM)`:** `Swing Low 7300.25` afuera de `Lower 3.5`, `EMA 200` (`7295–7297`) completamente afuera debajo de `Lower 3.5`, 4ta vela verde → subió hasta `Upper 3.5` (`7319.50+`).
   - ❌ **Trampa / Comparativo `2026-12-18 (SIM 09:56–09:58 AM)`:** `Swing Low ~7271.50` afuera de `Lower 3.5`, pero `EMA 200` (`7271.73`) solo fuera del canal `1.75` (pegada a `Lower 3.5`), pendiente de canal negativa (`-0.0687`), velas en rojo y rebote débil que falló sin llegar al canal superior.
+  - ❌ **4 Picos Falsos en contra de `EMA 200` `2026-12-18 (SIM 10:51–11:13 AM)`:** Con `EMA 200` muy por debajo de `Lower 3.5` y canal alcista, los 4 Swing Highs por encima de `Upper 3.5` (`10:51`, `10:55`, `11:02`, `11:13`) mostraron barra 4 roja en el arranque pero **ninguno alcanzó `Lower 3.5`** (`10:51` y `10:55` rebotaron en `Upper 1.75`, `11:02` en `Midline`, y `11:13` llegó solo a `Lower 1.75`). Sugiere que ir **en contra** de `EMA 200` genera muchos "picos falsos" frente a ir a favor como `10:34 AM`.
 
 ### CONFIG-C6 — Evaluación horaria / `UseTier1LunchCutoff`
 - **Código exacto:** [`UseTier1LunchCutoff`](../Strategies/Tick610/Tick610_CascadaVegaES.cs#L358).
