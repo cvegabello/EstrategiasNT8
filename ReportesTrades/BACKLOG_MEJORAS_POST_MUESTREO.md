@@ -20,7 +20,7 @@
   1. Imprime un log falso de `¡PUM, COBRADO TICKET 1! POSTA EN MANO: Relevo T2 acechando pacientemente`.
   2. Activa `waitingForNextRelay = true` e `isWaveActive = true` tras un Stop Loss (y si `QuarantineMinutes > 0`, dispara cuarentena de fin de campaña al evaluar `enteredChannel` en `EvaluarSiguienteRelevo()`, cuando la regla de SL en `T1` dice no entrar en cuarentena).
   3. **Riesgo futuro en `v5.5`:** Si implementamos BE / trailing de ganancia en `T1` por encima de `Banda 1.75`, un SL en ganancia seguiría fuera del canal y **dispararía un `T2` falso** después de haber sido sacado por SL.
-- **Evidencia observada:** `2026-12-17` trades `#8` (`11:41:17`, `Exit_Dumbo_SL_T1` `+$7.45`) y `#9` (`13:00:12`, `Exit_Dumbo_SL_T1` `+$2.45`), `2026-11-06` trade `#3` (`09:51:05`, `Exit_Dumbo_SL_T1` `+$8.70`), `2026-11-09` trade `#4` (`09:51:10`, `+$3.70`), y `2026-11-11` (`12:28:59` `+$9.95` y `13:22:09` `+$6.20`). En los casos de `12/17` el `T2` fue cancelado por `enteredChannel = true` porque el SL en Midline ya estaba dentro de la Banda `1.75`.
+- **Evidencia observada:** `2026-12-17` trades `#8` (`11:41:17`, `Exit_Dumbo_SL_T1` `+$7.45`) y `#9` (`13:00:12`, `Exit_Dumbo_SL_T1` `+$2.45`), `2026-11-06` trade `#3` (`09:51:05`, `Exit_Dumbo_SL_T1` `+$8.70`), `2026-11-09` trade `#4` (`09:51:10`, `+$3.70`), `2026-11-11` (`12:28:59` `+$9.95` y `13:22:09` `+$6.20`), y `2026-11-13` (`10:18:19`, `+$12.45`). En los casos de `12/17` el `T2` fue cancelado por `enteredChannel = true` porque el SL en Midline ya estaba dentro de la Banda `1.75`.
 - **Corrección propuesta (`v5.5`):** Quitar `|| pnl > 0` y evaluar únicamente `exitName.IndexOf("TP", StringComparison.OrdinalIgnoreCase) >= 0`.
 
 ### BUG-D2 — Contador de "Puerto" activo antes de las `09:35:00` (`#bug-puerto`)
@@ -35,6 +35,7 @@
   - `2026-12-17` trades `#8` (`MFE $52.50 -> +$7.45`) y `#9` (`MFE $42.50 -> +$2.45`).
   - `2026-11-06` trade `#3` (`09:51:05`, `MFE $52.50 -> +$8.70`, `ETD $43.80`) con acumulado previo de apenas `+$41.15` (demuestra que condicionar a `>= +$100` diarios habría dejado por fuera este caso).
   - `2026-11-11` (`12:28:59`, `MFE $45.00 / +36tk -> +$9.95`) con día previo prácticamente plano.
+  - `2026-11-13` (`10:18:19`, `MFE $53.75 / +43tk -> +$12.45`) y, en Cascada (`10:02:43`), `MFE $38.75 / +31tk -> -$5.05`.
 - **Hipótesis para A/B Test (`v5.5`):**
   - *Variante A:* Reducir `Ticket1Tp` de `48tk` (`$60`) a `40tk` (`$50`) cuando el PnL diario supere `+$100 USD`.
   - *Variante B (Candado / BE+ escalonado por MFE, independiente del PnL diario):* Sin recortar el TP de `48tk`, si `T1` alcanza `MFE >= +32tk` (`$40`) sube SL protector (ej. `+12/+16tk`), y si cruza `MFE >= +40tk` (`$50`) ajusta SL más cerca (ej. `+20/+24tk`). *(Requiere BUG-D1 corregido primero).*
@@ -62,7 +63,7 @@
 
 ### MEJORA-C1 — 5ta barra de confirmación y color de vela en `Ratchet` (`#vela5-color-contra` / `#vela4-color-contra`)
 - **Evidencia observada:**
-  - `#vela5-color-contra` en la auditoría acumulada de Octubre mostró `11` campañas con `18.2%` WR, PF `0.40` y `-$153.40` netos; el `2026-11-09` las 2 únicas entradas (`-$5.10` y `-$23.80`), el `2026-11-11` las 2 únicas pérdidas (`09:45:03` `-$50.10` y `10:12:49` `-$31.30`) y el `2026-11-12` (`09:38:52` `-$42.60`) cumplieron `#vela5-color-contra` + `#midline-en-contra`. Además, el `11/12` ese fallo inicial degradó la 2da entrada ganadora (`14:22:20` `+$21.20`) a `1` solo contrato por strike en vez de `2` contratos en una caída de `+58tk`.
+  - `#vela5-color-contra` en la auditoría acumulada de Octubre mostró `11` campañas con `18.2%` WR, PF `0.40` y `-$153.40` netos; en Noviembre sumaron `2026-11-09` (`-$5.10` y `-$23.80`), `2026-11-11` (`-$50.10` y `-$31.30`), `2026-11-12` (`09:38:52` `-$42.60`, que además degradó `14:22:20` a `1` cto en caída de `+58tk`), y `2026-11-13` (`10:30:57` `-$8.80` y `14:36:18` `-$12.55`).
   - `#vela4-color-contra` registró pérdidas como `2026-12-10` (`-$65.10`) y `2026-12-16` (`-$23.80`), frente a excepciones como `2026-10-26` (`+$14.90`).
 - **Nota de auditoría gráfica:** En `Calculate.OnBarClose`, NinjaTrader dibuja la flecha de ejecución sobre la barra `N+1` (apertura siguiente), mientras la vela gatillo evaluada por código es la barra `N`.
 - **Hipótesis para A/B Test (`v9.1`):** Comparar exigir `5ta` barra y/o color de última vela a favor del trade frente a la configuración actual `v9.0`.
@@ -70,7 +71,7 @@
 ### MEJORA-C2 — Proximidad peligrosa a la Midline (`#midline-cerca` vs `#midline-en-contra`)
 - **Evidencia observada:**
   - Trades con `#midline-en-contra` suave pero con espacio libre sí pagaron (`2026-09-30 +$88.65`, `2026-10-30 +$83.65`, `2026-11-12 14:22:20 +$21.20` con `midlineDistTicks: +5.6tk` y pendiente `+0.0379`).
-  - La fuga real aparece cuando el disparo queda **pegado a la Midline** (`#midline-cerca`, `<= 3tk`): `0%` WR (`-$80.25` en el cubo analítico + `2026-12-16 -$16.30` a `+1.6tk`).
+  - La fuga real aparece cuando el disparo queda **pegado a la Midline** (`#midline-cerca`, `<= 3.5–4tk`): `0%` WR (`-$80.25` en el cubo analítico + `2026-12-16 -$16.30` a `+1.6tk` + `2026-11-13 14:36:18 -$12.55` con `midlineDistTicks: +3.5tk` y pendiente `-0.0193`).
 - **Hipótesis para A/B Test (`v9.1`):** Exigir distancia mínima libre en ticks hasta la Midline (`> 3–4tk`) antes de disparar en `Ratchet`.
 
 ### MEJORA-C3 — Umbral mínimo adverso antes de ejecutar `AbortoCuna` (`#aborto-cuna-perjudico`)
