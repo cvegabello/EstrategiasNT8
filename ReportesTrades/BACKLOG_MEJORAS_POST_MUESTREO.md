@@ -111,6 +111,12 @@
 
 ---
 
-## 3. `TradingJournalWeb` (Mejoras UX pendientes "para después")
+## 3. Mejoras Transversales NinjaTrader 8 (`Dumbo v5.5` y `CascadaVega v9.1`)
+
+- **Limpiar etiqueta gigante en gráfica (`DisplayName`):** Sobrescribir `DisplayName` en ambas estrategias para mostrar solo el nombre corto / versión (o `""`) en el panel de la gráfica y evitar la línea larga con decenas de parámetros, rutas locales (`inbox`) y URL (`http://localhost:3000/api/ingest`).
+
+---
+
+## 4. `TradingJournalWeb` (Mejoras UX pendientes "para después")
 
 1. **Selector de granularidad en gráfico `PnL por Día`:** Permitir cambiar la vista del gráfico entre **`Día | Semana | Mes | Q | Semestre | Año`** (igual que ya existe en el Cubo Analítico por Tiempo).
