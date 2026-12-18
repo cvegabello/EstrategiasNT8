@@ -62,14 +62,14 @@
 
 ### MEJORA-C1 — 5ta barra de confirmación y color de vela en `Ratchet` (`#vela5-color-contra` / `#vela4-color-contra`)
 - **Evidencia observada:**
-  - `#vela5-color-contra` en la auditoría acumulada de Octubre mostró `11` campañas con `18.2%` WR, PF `0.40` y `-$153.40` netos; el `2026-11-09` las 2 únicas entradas de Cascada (`-$5.10` y `-$23.80`) y el `2026-11-11` las 2 únicas pérdidas (`09:45:03` `-$50.10` y `10:12:49` `-$31.30`) cumplieron `#vela5-color-contra` + `#midline-en-contra`.
+  - `#vela5-color-contra` en la auditoría acumulada de Octubre mostró `11` campañas con `18.2%` WR, PF `0.40` y `-$153.40` netos; el `2026-11-09` las 2 únicas entradas (`-$5.10` y `-$23.80`), el `2026-11-11` las 2 únicas pérdidas (`09:45:03` `-$50.10` y `10:12:49` `-$31.30`) y el `2026-11-12` (`09:38:52` `-$42.60`) cumplieron `#vela5-color-contra` + `#midline-en-contra`. Además, el `11/12` ese fallo inicial degradó la 2da entrada ganadora (`14:22:20` `+$21.20`) a `1` solo contrato por strike en vez de `2` contratos en una caída de `+58tk`.
   - `#vela4-color-contra` registró pérdidas como `2026-12-10` (`-$65.10`) y `2026-12-16` (`-$23.80`), frente a excepciones como `2026-10-26` (`+$14.90`).
 - **Nota de auditoría gráfica:** En `Calculate.OnBarClose`, NinjaTrader dibuja la flecha de ejecución sobre la barra `N+1` (apertura siguiente), mientras la vela gatillo evaluada por código es la barra `N`.
 - **Hipótesis para A/B Test (`v9.1`):** Comparar exigir `5ta` barra y/o color de última vela a favor del trade frente a la configuración actual `v9.0`.
 
 ### MEJORA-C2 — Proximidad peligrosa a la Midline (`#midline-cerca` vs `#midline-en-contra`)
 - **Evidencia observada:**
-  - Trades extremos con `#midline-en-contra` suave pero con espacio libre sí pagaron grande (`2026-09-30 +$88.65`, `2026-10-30 +$83.65`).
+  - Trades con `#midline-en-contra` suave pero con espacio libre sí pagaron (`2026-09-30 +$88.65`, `2026-10-30 +$83.65`, `2026-11-12 14:22:20 +$21.20` con `midlineDistTicks: +5.6tk` y pendiente `+0.0379`).
   - La fuga real aparece cuando el disparo queda **pegado a la Midline** (`#midline-cerca`, `<= 3tk`): `0%` WR (`-$80.25` en el cubo analítico + `2026-12-16 -$16.30` a `+1.6tk`).
 - **Hipótesis para A/B Test (`v9.1`):** Exigir distancia mínima libre en ticks hasta la Midline (`> 3–4tk`) antes de disparar en `Ratchet`.
 
