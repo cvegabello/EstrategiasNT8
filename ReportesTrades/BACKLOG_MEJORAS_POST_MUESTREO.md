@@ -64,7 +64,7 @@
 ### MEJORA-C1 — 5ta barra de confirmación y color de vela en `Ratchet` (`#vela5-color-contra` / `#vela4-color-contra`)
 - **Evidencia observada:**
   - `#vela5-color-contra` en la auditoría acumulada de Octubre mostró `11` campañas con `18.2%` WR, PF `0.40` y `-$153.40` netos; en Noviembre sumaron `2026-11-09` (`-$5.10` y `-$23.80`), `2026-11-11` (`-$50.10` y `-$31.30`), `2026-11-12` (`09:38:52` `-$42.60`, que además degradó `14:22:20` a `1` cto en caída de `+58tk`), y `2026-11-13` (`10:30:57` `-$8.80` y `14:36:18` `-$12.55`).
-  - `#vela4-color-contra` registró pérdidas como `2026-12-10` (`-$65.10`), `2026-12-16` (`-$23.80`) y `2026-12-18 (SIM 09:57)` (`7278.75 -> 7274.75`, combinada con 5ta roja y Midline bajista), frente a excepciones como `2026-10-26` (`+$14.90`).
+  - `#vela4-color-contra` registró pérdidas como `2026-12-10` (`-$65.10`), `2026-12-16` (`-$23.80`) y `2026-12-18 (Playback 09:57:14)` (`-$40.10`, combinada con 5ta roja y Midline bajista), frente a excepciones como `2026-10-26` (`+$14.90`) y `2026-12-18 (12:11:25 +$13.70)`.
 - **Nota de auditoría gráfica:** En `Calculate.OnBarClose`, NinjaTrader dibuja la flecha de ejecución sobre la barra `N+1` (apertura siguiente), mientras la vela gatillo evaluada por código es la barra `N`.
 - **Hipótesis para A/B Test (`v9.1`):** Comparar exigir `5ta` barra y/o color de última vela a favor del trade frente a la configuración actual `v9.0`.
 
@@ -76,7 +76,7 @@
 
 ### MEJORA-C3 — Umbral mínimo adverso antes de ejecutar `AbortoCuna` (`#aborto-cuna-perjudico`)
 - **Código exacto:** [`Tick610_CascadaVegaES.cs#L2925-L2944`](../Strategies/Tick610/Tick610_CascadaVegaES.cs#L2925-L2944) (Long) y [`#L3651-L3670`](../Strategies/Tick610/Tick610_CascadaVegaES.cs#L3651-L3670) (Short).
-- **Evidencia observada:** Los `AbortoCuna` perjudiciales (`2026-10-29`, `2026-12-11`) cortaron ruido minúsculo de apenas `3.0 ticks` (`-$10.10`), mientras que los abortos salvadores ocurrían con retrocesos de `10–13+ ticks`. Adicionalmente, el `2026-12-18 (SIM 09:57)` salió por `AbortoCuna` a `16 ticks` (`7274.75`, pegado al piso estructural en `~7273.00`) justo antes de rebotar hasta `7287.00` (`+33tk`).
+- **Evidencia observada:** Los `AbortoCuna` perjudiciales (`2026-10-29`, `2026-12-11`, y **`2026-12-18 Playback 11:21:43` `-$6.30`**) cortaron ruido minúsculo de exactamente **`3.0 ticks` (`0.75 pts`)** antes de volar al blanco (`12/18` corrió de `7350.50` a `7365+`), mientras que los abortos salvadores ocurrían con retrocesos de `10–13+ ticks`. Adicionalmente, el `2026-12-18 (09:57:14)` salió por `AbortoCuna` a `14–16 ticks` (`7275.25`, pegado al piso estructural en `~7273.00`) antes de rebotar hasta `7287.00`.
 - **Hipótesis para A/B Test (`v9.1`):** En lugar de `Close[0] < entryPrice` (1 tick en contra ya habilita el aborto), exigir un retroceso mínimo adverso (ej. `>= 5–6 ticks`) para filtrar el ruido normal del nacimiento del trade.
 
 ### MEJORA-C4 — `RatchetMaxSlTicks = 24` dejando el SL delante del Swing (`#sl-bajo-swing`)
