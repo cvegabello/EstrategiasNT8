@@ -54,8 +54,15 @@
 - **Hipótesis para A/B Test (`v5.5`):** Probar `MinBarsEmaOpposite` (`40` vs `15–20` barras) y/o `MaxSeparationT1` midiendo el impacto neto sin sacrificar días tendenciales tipo `Nov 5`.
 
 ### MEJORA-D4 — Confirmación de color de vela gatillo en `T1` (`#vela4-color-contra`)
-- **Evidencia observada:** `2026-12-16 14:10` (`-$46.30`), compra `T1 Long` sobre vela roja cayendo desde techo extremo mientras `TEMA9` aún mantenía pendiente positiva por rezago.
+- **Evidencia observada:**
+  - `2026-12-16 14:10` (`-$46.30`): compra `T1 Long` sobre vela roja cayendo desde techo extremo mientras `TEMA9` aún mantenía pendiente positiva por rezago.
+  - `2026-11-16 09:35:32` (`-$58.80`): venta `T1 Short` sobre vela verde enorme subiendo (`5` barras al SL, `MAE $61.25 / MFE $1.25`).
 - **Hipótesis para A/B Test (`v5.5`):** Exigir vela de cierre a favor de la dirección (`Close[0] > Open[0]` en Long, `Close[0] < Open[0]` en Short) al disparar `T1`.
+
+### MEJORA-D5 — Enfriamiento ampliado para Relevos tardíos `T4+` (y evaluar `T3+`)
+- **Código exacto:** [`RelayCooldownBars = 3`](../Strategies/Tick610/Tick610_DumboES.cs#L193) y [`OnBarUpdate()`](../Strategies/Tick610/Tick610_DumboES.cs#L357-L365).
+- **Propuesta de Carlos (`2026-11-16 13:35:47`, `T4` `-$25.05`):** Dar `4–5` barras de descanso (en lugar de `3`) específicamente a partir de `T4` en adelante (y revisar en los cubos cuántos `T3` se pierden para decidir si también aplica desde `T3`).
+- **Hipótesis para A/B Test (`v5.5`):** Comparar `RelayCooldownBars = 3` en `T2–T3` vs `4–5` barras en `T4+` (o `T3+`).
 
 ---
 
@@ -64,9 +71,9 @@
 ### MEJORA-C1 — 5ta barra de confirmación y color de vela en `Ratchet` (`#vela5-color-contra` / `#vela4-color-contra`)
 - **Evidencia observada:**
   - `#vela5-color-contra` en la auditoría acumulada de Octubre mostró `11` campañas con `18.2%` WR, PF `0.40` y `-$153.40` netos; en Noviembre sumaron `2026-11-09` (`-$5.10` y `-$23.80`), `2026-11-11` (`-$50.10` y `-$31.30`), `2026-11-12` (`09:38:52` `-$42.60`, que además degradó `14:22:20` a `1` cto en caída de `+58tk`), y `2026-11-13` (`10:30:57` `-$8.80` y `14:36:18` `-$12.55`).
-  - `#vela4-color-contra` registró pérdidas como `2026-12-10` (`-$65.10`), `2026-12-16` (`-$23.80`) y `2026-12-18 (Playback 09:57:14)` (`-$40.10`, combinada con 5ta roja y Midline bajista), frente a excepciones como `2026-10-26` (`+$14.90`) y `2026-12-18 (12:11:25 +$13.70)`.
+  - `#vela4-color-contra` registró pérdidas como `2026-12-10` (`-$65.10`), `2026-12-16` (`-$23.80`), `2026-12-18 (Playback 09:57:14)` (`-$40.10`), y `2026-11-16` (`09:38:03 -$47.60`; y `10:35:01 -$23.80` también con `#midline-en-contra`), frente a excepciones como `2026-10-26` (`+$14.90`) y `2026-12-18 (12:11:25 +$13.70)`.
 - **Nota de auditoría gráfica:** En `Calculate.OnBarClose`, NinjaTrader dibuja la flecha de ejecución sobre la barra `N+1` (apertura siguiente), mientras la vela gatillo evaluada por código es la barra `N`.
-- **Hipótesis para A/B Test (`v9.1`):** Comparar exigir `5ta` barra y/o color de última vela a favor del trade frente a la configuración actual `v9.0`.
+- **Hipótesis para A/B Test (`v9.1`):** Comparar exigir `5ta` barra y regla estricta propuesta por Carlos (`barra 4` **Y** `barra 5` ambas del color a favor — rechazar si barra 4 OR barra 5 es contraria), verificando primero cuántos `#trade-perfecto` actuales cumplen tener ambas velas del mismo color.
 
 ### MEJORA-C2 — Proximidad peligrosa a la Midline (`#midline-cerca` vs `#midline-en-contra`)
 - **Evidencia observada:**
