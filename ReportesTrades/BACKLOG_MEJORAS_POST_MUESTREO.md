@@ -61,7 +61,7 @@
 
 ### MEJORA-D5 — Enfriamiento ampliado para Relevos tardíos `T4+` (y evaluar `T3+`)
 - **Código exacto:** [`RelayCooldownBars = 3`](../Strategies/Tick610/Tick610_DumboES.cs#L193) y [`OnBarUpdate()`](../Strategies/Tick610/Tick610_DumboES.cs#L357-L365).
-- **Propuesta de Carlos (`2026-11-16 13:35:47`, `T4` `-$25.05`):** Dar `4–5` barras de descanso (en lugar de `3`) específicamente a partir de `T4` en adelante (y revisar en los cubos cuántos `T3` se pierden para decidir si también aplica desde `T3`).
+- **Propuesta de Carlos (`2026-11-16 13:35:47` `T4 -$25.05` y `2026-11-17 10:44:03` `T4 -$18.80`):** Dar `4–5` barras de descanso (en lugar de `3`) específicamente a partir de `T4` en adelante (en ambos días `T1–T3` cobraron positivos y `T4` tropezó tras 3 barras de descanso; revisar además tasa de acierto de `T3` en el cubo).
 - **Hipótesis para A/B Test (`v5.5`):** Comparar `RelayCooldownBars = 3` en `T2–T3` vs `4–5` barras en `T4+` (o `T3+`).
 
 ---
@@ -71,7 +71,7 @@
 ### MEJORA-C1 — 5ta barra de confirmación y color de vela en `Ratchet` (`#vela5-color-contra` / `#vela4-color-contra`)
 - **Evidencia observada:**
   - `#vela5-color-contra` en la auditoría acumulada de Octubre mostró `11` campañas con `18.2%` WR, PF `0.40` y `-$153.40` netos; en Noviembre sumaron `2026-11-09` (`-$5.10` y `-$23.80`), `2026-11-11` (`-$50.10` y `-$31.30`), `2026-11-12` (`09:38:52` `-$42.60`, que además degradó `14:22:20` a `1` cto en caída de `+58tk`), y `2026-11-13` (`10:30:57` `-$8.80` y `14:36:18` `-$12.55`).
-  - `#vela4-color-contra` registró pérdidas como `2026-12-10` (`-$65.10`), `2026-12-16` (`-$23.80`), `2026-12-18 (Playback 09:57:14)` (`-$40.10`), y `2026-11-16` (`09:38:03 -$47.60`; y `10:35:01 -$23.80` también con `#midline-en-contra`), frente a excepciones como `2026-10-26` (`+$14.90`) y `2026-12-18 (12:11:25 +$13.70)`.
+  - `#vela4-color-contra` registró pérdidas como `2026-12-10` (`-$65.10`), `2026-12-16` (`-$23.80`), `2026-12-18 (Playback 09:57:14)` (`-$40.10`), `2026-11-16` (`09:38:03 -$47.60` y `10:35:01 -$23.80`), y `2026-11-17` (`12:36:17 -$52.60`, vela 4 roja envolvente + vela 5 roja + Midline `-0.0419`), frente a excepciones como `2026-10-26` (`+$14.90`) y `2026-12-18 (12:11:25 +$13.70)`.
 - **Nota de auditoría gráfica:** En `Calculate.OnBarClose`, NinjaTrader dibuja la flecha de ejecución sobre la barra `N+1` (apertura siguiente), mientras la vela gatillo evaluada por código es la barra `N`.
 - **Hipótesis para A/B Test (`v9.1`):** Comparar exigir `5ta` barra y regla estricta propuesta por Carlos (`barra 4` **Y** `barra 5` ambas del color a favor — rechazar si barra 4 OR barra 5 es contraria), verificando primero cuántos `#trade-perfecto` actuales cumplen tener ambas velas del mismo color.
 
