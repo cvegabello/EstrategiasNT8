@@ -37,6 +37,7 @@
   - `2026-11-11` (`12:28:59`, `MFE $45.00 / +36tk -> +$9.95`) con día previo prácticamente plano.
   - `2026-11-13` (`10:18:19`, `MFE $53.75 / +43tk -> +$12.45`) y, en Cascada (`10:02:43`), `MFE $38.75 / +31tk -> -$5.05`.
   - `2026-11-20` (`11:45:04`, `MFE $51.25 / +41tk -> +$9.95`) con día previo en `+$31.15`.
+  - `2026-11-23` (`10:24:57`, `MFE $53.75 / +43tk -> -$18.80`) siendo el 1er trade del día tras pausa de apertura (`10:01 AM`): demuestra otro caso donde `MEJORA-D1` habría pasado de pérdida a BE/positivo.
 - **Hipótesis para A/B Test (`v5.5`):**
   - *Variante A:* Reducir `Ticket1Tp` de `48tk` (`$60`) a `40tk` (`$50`) cuando el PnL diario supere `+$100 USD`.
   - *Variante B (Candado / BE+ escalonado por MFE, independiente del PnL diario):* Sin recortar el TP de `48tk`, si `T1` alcanza `MFE >= +32tk` (`$40`) sube SL protector (ej. `+12/+16tk`), y si cruza `MFE >= +40tk` (`$50`) ajusta SL más cerca (ej. `+20/+24tk`). *(Requiere BUG-D1 corregido primero).*
@@ -71,7 +72,7 @@
 
 ### MEJORA-C1 — 5ta barra de confirmación y color de vela en `Ratchet` (`#vela5-color-contra` / `#vela4-color-contra`)
 - **Evidencia observada:**
-  - `#vela5-color-contra` en la auditoría acumulada de Octubre mostró `11` campañas con `18.2%` WR, PF `0.40` y `-$153.40` netos (y en el cubo global acumulado alcanzó `26` campañas / `-$420.80` netos / PF `0.25`); en Noviembre sumaron `11/09`, `11/11`, `11/12`, `11/13`, y `2026-11-20` (`09:37:23 -$42.60`, `14:36:30 -$55.10`, vs excepción `10:29:41 +$21.20`).
+  - `#vela5-color-contra` en la auditoría acumulada de Octubre mostró `11` campañas con `18.2%` WR, PF `0.40` y `-$153.40` netos (y en el cubo global acumulado alcanzó `26` campañas / `-$420.80` netos / PF `0.25`); en Noviembre sumaron `11/09`, `11/11`, `11/12`, `11/13`, `2026-11-20` (`09:37:23 -$42.60`, `14:36:30 -$55.10`, vs excepción `10:29:41 +$21.20`), y **`2026-11-23` (`11:53:54`, `-$65.10`, `MFE $1.25 / MAE $31.25`)** donde una sola bala con `#vela5-color-contra` + `#midline-en-contra` superó `DailyLossLimit -$65.00` y bloqueó la estrategia por el resto del día.
   - `#vela4-color-contra` registró pérdidas como `2026-12-10` (`-$65.10`), `2026-12-16` (`-$23.80`), `2026-12-18 (Playback 09:57:14)` (`-$40.10`), `2026-11-16` (`09:38:03 -$47.60` y `10:35:01 -$23.80`), y `2026-11-17` (`12:36:17 -$52.60`, vela 4 roja envolvente + vela 5 roja + Midline `-0.0419`), frente a excepciones como `2026-10-26` (`+$14.90`) y `2026-12-18 (12:11:25 +$13.70)`.
 - **Nota de auditoría gráfica:** En `Calculate.OnBarClose`, NinjaTrader dibuja la flecha de ejecución sobre la barra `N+1` (apertura siguiente), mientras la vela gatillo evaluada por código es la barra `N`.
 - **Hipótesis para A/B Test (`v9.1`):** Comparar exigir `5ta` barra y regla estricta propuesta por Carlos (`barra 4` **Y** `barra 5` ambas del color a favor — rechazar si barra 4 OR barra 5 es contraria), verificando primero cuántos `#trade-perfecto` actuales cumplen tener ambas velas del mismo color.
