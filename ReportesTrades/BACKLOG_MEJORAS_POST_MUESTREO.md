@@ -52,7 +52,7 @@
 - **Código exacto:** [`MinBarsEmaOpposite = 40`](../Strategies/Tick610/Tick610_DumboES.cs#L178) y [`EvaluarEntradasTicket1()`](../Strategies/Tick610/Tick610_DumboES.cs#L622-L690).
 - **Tensión detectada en la muestra:**
   - *Riesgo:* Algunas entradas `T1` muy tardías/extendidas fallaron (`2026-10-27` `-$23.80` a `+29.5tk`, `2026-12-14` `-$47.55` a `+54.2tk`, y `2026-11-19 09:49 AM` `Dumbo_Long_T1 @ 7428.25 -> 7419.25` comprando a `+40+tk` sobre `Banda 1.75` contra doble techo tras haber fallado un `T1` previo).
-  - *Beneficio a proteger:* La megacampaña del `2026-11-05` nació con un `T1` a `+63.2tk` (`+$54.95`) que encadenó relevos `T1..T7` (`+$462.65` ese día).
+  - *Beneficio a proteger:* La megacampaña del `2026-11-05` nació con un `T1` a `+63.2tk` (`+$54.95`) que encadenó relevos `T1..T7` (`+$462.65` ese día), y en **`2026-11-25` (`12:10:23`)** otro `T1` a **`+69.1tk`** (`slRiskTicks: 80`, `MAE $78.75` sostenido al límite por la Midline) cobró **`+$56.20`** y habilitó relevo `T2` (`+$24.95`).
 - **Hipótesis para A/B Test (`v5.5`):** Probar `MinBarsEmaOpposite` (`40` vs `15–20` barras) y/o `MaxSeparationT1` midiendo el impacto neto sin sacrificar días tendenciales tipo `Nov 5`.
 
 ### MEJORA-D4 — Confirmación de color de vela gatillo en `T1` (`#vela4-color-contra`)
