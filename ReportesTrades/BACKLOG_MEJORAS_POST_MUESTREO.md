@@ -123,6 +123,7 @@
 ## 3. Mejoras Transversales NinjaTrader 8 (`Dumbo v5.5` y `CascadaVega v9.1`)
 
 - **Limpiar etiqueta gigante en gráfica (`DisplayName`):** Sobrescribir `DisplayName` en ambas estrategias para mostrar solo el nombre corto / versión (o `""`) en el panel de la gráfica y evitar la línea larga con decenas de parámetros, rutas locales (`inbox`) y URL (`http://localhost:3000/api/ingest`).
+- **Experimento A/B `Trading hours` (`CME US Index Futures RTH` vs `ETH`):** Todo el muestreo `Sep–Dic 2026` de `v5.4` y `v9.0` se corrió en **`CME US Index Futures RTH`** (por eso en días con gap nocturno fuerte como `2026-11-23` y `2026-11-24`, `EMA 200` y `Keltner 52` arrancan desfasados a las `09:30`). Al iniciar pruebas de **`Dumbo v5.5` y `CascadaVega v9.1`** (ya con `BUG-D2` corregido), comparar rendimiento de **`ETH` (24h)** vs **`RTH`** para evitar saltos de apertura sin contaminar el puerto antes de RTH.
 
 ---
 
