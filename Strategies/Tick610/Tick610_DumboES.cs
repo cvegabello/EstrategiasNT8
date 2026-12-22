@@ -52,7 +52,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     public class Tick610_DumboES : Strategy
     {
         #region Constantes Centralizadas
-        private const string STRATEGY_VERSION = "6.0";
+        private const string STRATEGY_VERSION = "6.1";
         #endregion
 
         // Etiqueta limpia en el panel de la gráfica (oculta la fila gigante de parámetros y URLs de NT8)
@@ -114,6 +114,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double entryPriceGlobal      = 0.0;
         private double currentSlPriceGlobal  = 0.0;
         private double currentTpPriceGlobal  = 0.0;
+        private double relayHardCapSlGlobal  = 0.0;   // v6.1: Tope StopMarket intrabar para relevos T2/T3
         private int    entryBarGlobal        = -1;
         private double t1MaxFavorableTicks   = 0.0;   // Máximo MFE alcanzado en ticks durante Ticket 1
         private int    t1MfeLockStage        = 0;     // 0 = Libre | 1 = Nivel 1 (+4tk) | 2 = Nivel 2 (+20tk)
@@ -142,7 +143,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description                                 = "Tick610_DumboES v6.0: Edición Cirugía - BUG-D1/D2, Candado MFE T1, Cooldown T4+, Techo SL T2/T3, Techo TEMA9 y Color Vela T1 (todos configurables ON/OFF).";
+                Description                                 = "Tick610_DumboES v6.1: Edición Cirugía - BUG-D1/D2, Candado MFE T1, Cooldown T4+, StopMarket Cap T2/T3 (36tk), Techo TEMA9 y Color Vela T1.";
                 Name                                        = "Tick610_DumboES";
                 Calculate                                   = Calculate.OnBarClose; // Ejecución limpia al cierre de barra
                 EntriesPerDirection                         = 1;
@@ -213,7 +214,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 StagedStage2SlAdvanceTicks                  = 20;     // Avance del SL por delante de Banda 3.5 en Stage 2 (20 ticks)
                 Ticket4PlusSlAdvanceTicks                   = 12;     // Avance ceñido de SL por delante de Banda 3.5 en Tickets 4+ (12 ticks = blindaje de ganancias)
                 Ticket4PlusTrailingSlDollars                = 20.0;   // v5.2: Trailing Stop Escudo para Relevos T4+ ($20 USD en MES = 16 ticks / $200 en ES)
-                RelayMaxSlTicks                             = 44;     // v6.0 (MEJORA-D2): Tope máximo duro del SL inicial en relevos T2/T3 (0 = sin tope)
+                RelayMaxSlTicks                             = 36;     // v6.1 (MEJORA-D2): Tope StopMarket intrabar del SL en relevos T2/T3 (36tk = -$45 bruto MES | 0 = sin tope)
                 SlBufferTicks                               = 3;      // Colchón de respiro detrás de la Banda Media en Ticket 1 (3 ticks - v4.0 / v5.4 Estándar)
                 EnableT1MfeLock                             = true;   // v6.0 (MEJORA-D1): Candado escalonado por MFE en Ticket 1 sin recortar TP de 48tk
                 T1MfeLock1TriggerTicks                      = 38;     // Nivel 1: al tocar +38 ticks ($47.50 MES), sube SL protector mínimo
@@ -255,6 +256,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 hasPriceBeenInsideChannel = false;
                 t1MaxFavorableTicks     = 0.0;
                 t1MfeLockStage          = 0;
+                relayHardCapSlGlobal    = 0.0;
                 lastReportedTradeCount  = (SystemPerformance != null && SystemPerformance.AllTrades != null) ? SystemPerformance.AllTrades.Count : 0;
 
                 // Instanciación de Indicadores Técnicos en memoria
@@ -567,6 +569,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             currentTicketNumber = ticketNumber;
             entryPriceGlobal = Close[0];
             entryBarGlobal = CurrentBar;
+            relayHardCapSlGlobal = 0.0;
 
             // Determinar meta de Take Profit según el ticket
             double targetDollars = (ticketNumber <= 3) ? Ticket23TpDollars : Ticket4PlusTpDollars;
@@ -602,12 +605,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
                 else
                 {
-                    // T2 y T3: en Banda Gatillo Superior - 1 tick, acotado por techo máximo de riesgo si está activo (v6.0 MEJORA-D2)
+                    // T2 y T3: en Banda Gatillo Superior - 1 tick, con StopMarket duro intrabar (v6.1 MEJORA-D2)
                     currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(triggerUpper - (1 * TickSize));
                     if (RelayMaxSlTicks > 0)
                     {
-                        double cappedSl = Instrument.MasterInstrument.RoundToTickSize(entryPriceGlobal - (RelayMaxSlTicks * TickSize));
-                        currentSlPriceGlobal = Math.Max(currentSlPriceGlobal, cappedSl);
+                        relayHardCapSlGlobal = Instrument.MasterInstrument.RoundToTickSize(entryPriceGlobal - (RelayMaxSlTicks * TickSize));
+                        currentSlPriceGlobal = Math.Max(currentSlPriceGlobal, relayHardCapSlGlobal);
                     }
                 }
 
@@ -619,6 +622,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 EnterLong(Contracts, entryName);
                 ExitLongLimit(Contracts, currentTpPriceGlobal, exitName, entryName);
+                SubmitRelayCapStopOrder(true, ticketNumber, entryName);
 
                 if (journalExporter != null) journalExporter.BeginCampaignCapture();
                 PrintAndBuffer(string.Format("*************************************************************************************************************\n" +
@@ -638,12 +642,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
                 else
                 {
-                    // T2 y T3: en Banda Gatillo Inferior + 1 tick, acotado por techo máximo de riesgo si está activo (v6.0 MEJORA-D2)
+                    // T2 y T3: en Banda Gatillo Inferior + 1 tick, con StopMarket duro intrabar (v6.1 MEJORA-D2)
                     currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(triggerLower + (1 * TickSize));
                     if (RelayMaxSlTicks > 0)
                     {
-                        double cappedSl = Instrument.MasterInstrument.RoundToTickSize(entryPriceGlobal + (RelayMaxSlTicks * TickSize));
-                        currentSlPriceGlobal = Math.Min(currentSlPriceGlobal, cappedSl);
+                        relayHardCapSlGlobal = Instrument.MasterInstrument.RoundToTickSize(entryPriceGlobal + (RelayMaxSlTicks * TickSize));
+                        currentSlPriceGlobal = Math.Min(currentSlPriceGlobal, relayHardCapSlGlobal);
                     }
                 }
 
@@ -655,6 +659,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 EnterShort(Contracts, entryName);
                 ExitShortLimit(Contracts, currentTpPriceGlobal, exitName, entryName);
+                SubmitRelayCapStopOrder(false, ticketNumber, entryName);
 
                 if (journalExporter != null) journalExporter.BeginCampaignCapture();
                 PrintAndBuffer(string.Format("*************************************************************************************************************\n" +
@@ -903,6 +908,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                         Time[0], STRATEGY_VERSION, currentTicketNumber, Close[0], currentSlPriceGlobal));
                     ExitLong(slExitName, entryName);
                 }
+                else
+                {
+                    SubmitRelayCapStopOrder(true, currentTicketNumber, entryName);
+                }
             }
             else if (Position.MarketPosition == MarketPosition.Short)
             {
@@ -943,6 +952,31 @@ namespace NinjaTrader.NinjaScript.Strategies
                         Time[0], STRATEGY_VERSION, currentTicketNumber, Close[0], currentSlPriceGlobal));
                     ExitShort(slExitName, entryName);
                 }
+                else
+                {
+                    SubmitRelayCapStopOrder(false, currentTicketNumber, entryName);
+                }
+            }
+        }
+
+        // =================================================================================================
+        // STOP MARKET INTRABAR PARA RELEVOS T2/T3 (v6.1 MEJORA-D2): Frena latigazos antes del cierre de barra
+        // =================================================================================================
+        private void SubmitRelayCapStopOrder(bool isLong, int ticketNumber, string entryName)
+        {
+            if (ticketNumber < 2 || ticketNumber > 3 || RelayMaxSlTicks <= 0 || relayHardCapSlGlobal <= 0.0)
+                return;
+
+            string slCapExitName = string.Format("Exit_Dumbo_SL_T{0}_Cap", ticketNumber);
+            if (isLong)
+            {
+                if (Close[0] > relayHardCapSlGlobal)
+                    ExitLongStopMarket(0, true, Contracts, relayHardCapSlGlobal, slCapExitName, entryName);
+            }
+            else
+            {
+                if (Close[0] < relayHardCapSlGlobal)
+                    ExitShortStopMarket(0, true, Contracts, relayHardCapSlGlobal, slCapExitName, entryName);
             }
         }
 
@@ -1237,6 +1271,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 lastCompletedTicket = 0;
                 t1MaxFavorableTicks = 0.0;
                 t1MfeLockStage = 0;
+                relayHardCapSlGlobal = 0.0;
             }
 
             Print(string.Format("{0} - [ESTADO DUMBO v{1}] Estrategia {2}.",
@@ -1452,7 +1487,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(0, 120)]
-        [Display(Name = "Tope SL Máximo Relevos T2/T3 (MEJORA-D2)", Description = "v6.0: Techo duro en ticks del SL inicial para T2 y T3 (44tk por defecto = -$55 bruto MES | 0 = sin tope).", GroupName = "08. Opción B: Salto Escalonado de Stop Loss", Order = 7)]
+        [Display(Name = "Tope SL Máximo Relevos T2/T3 (MEJORA-D2)", Description = "v6.1: StopMarket intrabar máximo en ticks del SL inicial para T2 y T3 (36tk por defecto = -$45 bruto MES | 0 = sin tope).", GroupName = "08. Opción B: Salto Escalonado de Stop Loss", Order = 7)]
         public int RelayMaxSlTicks { get; set; }
 
         [NinjaScriptProperty]
