@@ -131,3 +131,23 @@
 ## 4. `TradingJournalWeb` (Mejoras UX pendientes "para después")
 
 1. **Selector de granularidad en gráfico `PnL por Día`:** Permitir cambiar la vista del gráfico entre **`Día | Semana | Mes | Q | Semestre | Año`** (igual que ya existe en el Cubo Analítico por Tiempo).
+
+---
+
+## 5. Cierre Fase 1 — `Tick610_DumboES v7.0` (Validado en Strategy Analyzer)
+
+Validación trimestral completa en `MES 12-26` (`09/15/2026 -> 12/11/2026`, `Tick 610`, comisión `$1.30/trade`, `Order fill resolution: Standard`):
+
+| Corrida / Variante | Archivo CSV | Trades | PnL Neto | WR | PF | Max DD | Veredicto |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **1. Base (`v5.4`)** | `NinjaTrader Grid 2026-12-22 08-55 PM.csv` | 155 | `+$2,092.25` | `60.0%` | `2.18` | `-$198.25` | Línea base |
+| **2. `v6.1` completa** (MFE + Cap 36tk + T4+ 5b) | `NinjaTrader Grid 2026-12-22 09-00 PM.csv` | 151 | `+$1,904.95` | `60.9%` | `2.10` | `-$278.20` | Descartada (`-$187.30`) |
+| **3. `BUG-D1` + `T4+ 5b`** | `NinjaTrader Grid 2026-12-22 09-05 PM.csv` | 152 | `+$2,103.65` | `60.5%` | `2.20` | `-$198.25` | Superada por `MaxRelayTicket=3` |
+| **3B. `MaxRelayTicket = 3` (`RTH`, `BandaAzul175`)** | `NinjaTrader Grid 2026-12-22 09-15 PM.csv` | **143** | **`+$2,124.10`** | **`61.5%`** | **`2.28`** | **`-$198.25`** | **GANADORA → Defaults `v7.0`** |
+| **4. `ETH` (`MaxRelayTicket = 3`)** | `NinjaTrader Grid 2026-12-22 09-20 PM.csv` | 124 | `+$1,545.05` | `58.1%` | `1.99` | `-$345.10` | Descartada (`-$579.05` vs `RTH`) |
+| **5. `BandaGrande35` (`RTH`, `MaxRelayTicket = 3`)** | `NinjaTrader Grid 2026-12-22 09-26 PM.csv` | 78 | `+$1,032.35` | `55.1%` | `2.07` | `-$235.50` | Descartada (`-$1,091.75` vs `BandaAzul175`) |
+
+- **Configuración definitiva de `Tick610_DumboES v7.0`:**
+  - `DisplayName` limpio (`Dumbo v7.0`), panel superior **`00. Laboratorio / Switches A-B`** con los 7 switches agrupados (`MaxRelayTicket = 3`, `RelayLateCooldownBars = 5`, `FreezeCountersOutsideRth = false`, `EnableT1MfeLock = false`, `RelayMaxSlTicks = 0`, `T1MaxTemaSlope = 0.0`, `RequireT1TriggerCandleColor = false`).
+  - `BUG-D1` corregido (`TP` identificado estrictamente por `ExitName`), sesión **`RTH`** y gatillo **`BandaAzul175`**.
+- **Siguiente paso:** Pasar `Tick610_DumboES v7.0` por Strategy Analyzer para confirmar paridad exacta (`+$2,124.10` en `MES 12-26`) y luego iniciar **Fase 2: `Tick610_CascadaVegaES`** en la próxima sesión.

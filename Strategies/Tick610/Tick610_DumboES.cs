@@ -20,7 +20,7 @@ using NinjaTrader.NinjaScript.DrawingTools;
 // =========================================================================================================
 // ESTRATEGIA: Tick610_DumboES - "Equipo Dumbo: Relevo en Equipo Monocontrato"
 // Desarrollada con Pedagogía y Mentoría de Trading para Gráficas de 610 Ticks en Futuros ES / MES.
-// VERSIÓN: 6.0 - "Edición Cirugía" (BUG-D1/D2 | Candado MFE T1 | T4+ Cooldown | Techo SL T2/T3 | Techo TEMA9 | Color Vela T1)
+// VERSIÓN: 7.0 - "Edición Producción RTH" (BUG-D1 Fijo | Límite Óptimo T3 | Panel 00. Laboratorio / Switches A-B)
 //
 // CONCEPTO (ELI5):
 //   Dumbo es el elefante volador. En lugar de exponer un solo contrato a un retroceso salvaje de la tendencia,
@@ -52,7 +52,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     public class Tick610_DumboES : Strategy
     {
         #region Constantes Centralizadas
-        private const string STRATEGY_VERSION = "6.1";
+        private const string STRATEGY_VERSION = "7.0";
         #endregion
 
         // Etiqueta limpia en el panel de la gráfica (oculta la fila gigante de parámetros y URLs de NT8)
@@ -143,7 +143,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description                                 = "Tick610_DumboES v6.1: Edición Cirugía - BUG-D1/D2, Candado MFE T1, Cooldown T4+, StopMarket Cap T2/T3 (36tk), Techo TEMA9 y Color Vela T1.";
+                Description                                 = "Tick610_DumboES v7.0: Edición Producción RTH - BUG-D1 corregido, límite óptimo de campaña en T3 (MaxRelayTicket=3) y panel de switches A/B.";
                 Name                                        = "Tick610_DumboES";
                 Calculate                                   = Calculate.OnBarClose; // Ejecución limpia al cierre de barra
                 EntriesPerDirection                         = 1;
@@ -161,7 +161,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BarsRequiredToTrade                         = 200;
 
                 // 01. Información de Versión
-                Version                                     = string.Format("v{0} (Edición Cirugía: Candado MFE | T4+ 5b | SL T2/3 Max | TEMA9 Max | Vela Color)", STRATEGY_VERSION);
+                Version                                     = string.Format("v{0} (Producción RTH | Tope T3 | BUG-D1 Fijo)", STRATEGY_VERSION);
 
                 // 02. Gestión de Posición
                 Contracts                                   = 1;      // Número de contratos a operar (estricto monocontrato)
@@ -170,7 +170,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 StartTime                                   = 93500;  // 09:35 AM EST (inicia 5 min tras apertura)
                 StopEntriesTime                             = 154500; // 03:45 PM EST (corta nuevas entradas)
                 ForceCloseTime                              = 160000; // 04:00 PM EST (cierra todo antes de la campana)
-                FreezeCountersOutsideRth                    = true;   // v6.0 (BUG-D2): Congela Puerto y barras flotantes fuera de [StartTime..ForceCloseTime]
+                FreezeCountersOutsideRth                    = false;  // v7.0: false por defecto (mantiene ganadores matutinos RTH)
 
                 // 04. Parámetros del Disparador Dumbo (Ticket 1)
                 BandaGatillo                                = BandaGatilloEnum.BandaAzul175; // v4.0: Banda Azul 1.75 por defecto (despegue temprano)
@@ -182,8 +182,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RequireTemaSlope                            = true;   // true: Exige pendiente estricta de TEMA 9 a favor
                 TemaPeriod                                  = 9;      // Periodo de la media rápida TEMA (idéntica a CascadaVega)
                 TemaSlopeLookback                           = 2;      // Barras hacia atrás para medir la pendiente de TEMA 9
-                T1MaxTemaSlope                              = 2.20;   // v6.0 (MEJORA-D6): Techo vertical de TEMA 9 (pts/barra) en T1 para evitar clímax agotados (0 = apagado)
-                RequireT1TriggerCandleColor                 = true;   // v6.0 (MEJORA-D4): Exige que la barra gatillo de T1 cierre a favor (verde Long / roja Short)
+                T1MaxTemaSlope                              = 0.0;    // v7.0: 0.0 apagado por defecto (filtro opcional de velocidad máxima TEMA 9 en pts/barra)
+                RequireT1TriggerCandleColor                 = false;  // v7.0: false por defecto (no retrasa entradas T1)
 
                 // 05. Filtro Macro EMA 200 en el Abismo y Alertas
                 MinBarsEmaOpposite                          = 40;     // Mínimo de barras continuas con la EMA 200 fuera del canal opuesto (40 barras v3.0)
@@ -202,8 +202,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 // 07. Campaña de Relevos: Distancias Mínimas y Relevos
                 RelayCooldownBars                           = 3;      // Barras de descanso táctico entre relevos T2 y T3 (3 barras v5.2)
-                RelayLateCooldownBars                       = 5;      // v6.0 (MEJORA-D5): Barras de descanso táctico ampliado exclusivamente para relevos T4+
-                MaxRelayTicket                              = 99;     // v6.0 (MEJORA-D5): Ticket máximo permitido en la ola (99 = ilimitado | 3 = cortar tras T3)
+                RelayLateCooldownBars                       = 5;      // Barras de descanso táctico ampliado si se habilitan relevos T4+
+                MaxRelayTicket                              = 3;      // v7.0: Límite óptimo probado (cierra campaña tras T3 protegiendo PF y WR)
                 RelayMinDistanceTicks                       = 30;     // Ticks mínimos fuera de Banda 3.5 para habilitar Tickets 2 y 3
                 RelayLateMinDistanceTicks                   = 35;     // Ticks mínimos fuera de Banda 3.5 para habilitar Tickets 4 en adelante (El Peaje Caro)
 
@@ -214,9 +214,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 StagedStage2SlAdvanceTicks                  = 20;     // Avance del SL por delante de Banda 3.5 en Stage 2 (20 ticks)
                 Ticket4PlusSlAdvanceTicks                   = 12;     // Avance ceñido de SL por delante de Banda 3.5 en Tickets 4+ (12 ticks = blindaje de ganancias)
                 Ticket4PlusTrailingSlDollars                = 20.0;   // v5.2: Trailing Stop Escudo para Relevos T4+ ($20 USD en MES = 16 ticks / $200 en ES)
-                RelayMaxSlTicks                             = 36;     // v6.1 (MEJORA-D2): Tope StopMarket intrabar del SL en relevos T2/T3 (36tk = -$45 bruto MES | 0 = sin tope)
+                RelayMaxSlTicks                             = 0;      // v7.0: 0 = sin tope StopMarket intrabar (deja respirar relevos T2/T3)
                 SlBufferTicks                               = 3;      // Colchón de respiro detrás de la Banda Media en Ticket 1 (3 ticks - v4.0 / v5.4 Estándar)
-                EnableT1MfeLock                             = true;   // v6.0 (MEJORA-D1): Candado escalonado por MFE en Ticket 1 sin recortar TP de 48tk
+                EnableT1MfeLock                             = false;  // v7.0: false por defecto (T1 respira hasta Midline para cobrar los +48tk completos)
                 T1MfeLock1TriggerTicks                      = 38;     // Nivel 1: al tocar +38 ticks ($47.50 MES), sube SL protector mínimo
                 T1MfeLock1ProfitTicks                       = 4;      // Nivel 1: piso mínimo asegurado (+4 ticks = BE + colchón comisión)
                 T1MfeLock2TriggerTicks                      = 42;     // Nivel 2: al tocar +42 ticks ($52.50 MES), blinda ganancia fuerte
@@ -378,11 +378,16 @@ namespace NinjaTrader.NinjaScript.Strategies
             // 8. EVALUACIÓN DE RELEVO EN EQUIPO (SI TICKET PREVIO COBRÓ TP)
             if (waitingForNextRelay)
             {
-                // v6.0 (MEJORA-D5): T2/T3 respetan RelayCooldownBars (3b); T4+ aplica RelayLateCooldownBars (5b)
+                // T2/T3 respetan RelayCooldownBars (3b); si MaxRelayTicket > 3 y va por T4+, espera RelayLateCooldownBars
                 int reqCooldownBars = (lastCompletedTicket >= 3) ? RelayLateCooldownBars : RelayCooldownBars;
                 if (CurrentBar - relayCheckBar >= reqCooldownBars)
                 {
                     EvaluarSiguienteRelevo();
+                }
+                else if (lastCompletedTicket >= 3 && CurrentBar - relayCheckBar >= RelayCooldownBars && HasRelayReenteredChannel())
+                {
+                    // Evita retrasar el fin de ola cuando T4+ está en barras extra de enfriamiento y el precio vuelve al canal
+                    CancelRelayWaveByChannelReentry();
                 }
                 return;
             }
@@ -489,6 +494,36 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
+        /// <summary>
+        /// Verifica si el precio retrocedió y reingresó a la Banda Gatillo durante la espera de un relevo.
+        /// </summary>
+        private bool HasRelayReenteredChannel()
+        {
+            double triggerUpper = GetTriggerBandUpper(0);
+            double triggerLower = GetTriggerBandLower(0);
+            return (relayDirection == MarketPosition.Long && Low[0] <= triggerUpper) ||
+                   (relayDirection == MarketPosition.Short && High[0] >= triggerLower);
+        }
+
+        /// <summary>
+        /// Cierra de forma natural la ola de relevos cuando el precio vuelve al interior de la Banda Gatillo.
+        /// </summary>
+        private void CancelRelayWaveByChannelReentry()
+        {
+            dumboQuarantineEndTime = (QuarantineMinutes > 0) ? Time[0].AddMinutes(QuarantineMinutes) : DateTime.MinValue;
+            waitingForNextRelay = false;
+            isWaveActive = false; // Ola cerrada, se habilita la búsqueda de nuevo T1 cuando vuelva a salir
+            Print(string.Format("*************************************************************************************************************\n" +
+                                "{0} - [EQUIPO DUMBO v{1} | FIN NATURAL DE CAMPAÑA POR RELEVOS]\n" +
+                                ">>> MOTIVO: El precio reingresó al interior de la {2}. Ola cerrada con ganancias protegidas en el bolsillo.\n" +
+                                ">>> PISTOLA T1: Quedará habilitada para el próximo ciclo una vez cumpla sus requisitos desde el canal.\n" +
+                                "*************************************************************************************************************",
+                Time[0], STRATEGY_VERSION, GetTriggerBandName()));
+            lastCompletedTicket = 0;
+            currentTicketNumber = 0;
+            hasPriceBeenInsideChannel = false; // v5.2: Exige volver al puerto antes de nuevo intento
+        }
+
         // =================================================================================================
         // EVALUAR SIGUIENTE RELEVO (v5.0): Paciencia Activa durante toda la Ola
         // Respeta 3 barras de descanso inicial tras TP. Luego espera pacientemente mientras el precio
@@ -504,27 +539,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             // CONDICIÓN DE CANCELACIÓN NATURAL (v5.0):
             // La campaña de relevos SOLO termina si el precio retrocede profundamente y reingresa al canal.
-            bool enteredChannel = false;
-            if (relayDirection == MarketPosition.Long && Low[0] <= triggerUpper)
-                enteredChannel = true;
-            else if (relayDirection == MarketPosition.Short && High[0] >= triggerLower)
-                enteredChannel = true;
-
-            if (enteredChannel)
+            if (HasRelayReenteredChannel())
             {
-                // El precio reingresó a la Banda Gatillo: Fin natural de la ola
-                dumboQuarantineEndTime = (QuarantineMinutes > 0) ? Time[0].AddMinutes(QuarantineMinutes) : DateTime.MinValue;
-                waitingForNextRelay = false;
-                isWaveActive = false; // Ola cerrada, se habilita la búsqueda de nuevo T1 cuando vuelva a salir
-                Print(string.Format("*************************************************************************************************************\n" +
-                                    "{0} - [EQUIPO DUMBO v{1} | FIN NATURAL DE CAMPAÑA POR RELEVOS]\n" +
-                                    ">>> MOTIVO: El precio reingresó al interior de la {2}. Ola cerrada con ganancias protegidas en el bolsillo.\n" +
-                                    ">>> PISTOLA T1: Quedará habilitada para el próximo ciclo una vez cumpla sus requisitos desde el canal.\n" +
-                                    "*************************************************************************************************************",
-                    Time[0], STRATEGY_VERSION, GetTriggerBandName()));
-                lastCompletedTicket = 0;
-                currentTicketNumber = 0;
-                hasPriceBeenInsideChannel = false; // v5.2: Exige volver al puerto antes de nuevo intento
+                CancelRelayWaveByChannelReentry();
                 return;
             }
 
@@ -1300,7 +1317,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         [ReadOnly(true)]
         public string Version
         {
-            get { return string.Format("{0} (MES / ES) - Equipo Dumbo Relevos", STRATEGY_VERSION); }
+            get { return string.Format("{0} (MES / ES) - Producción RTH", STRATEGY_VERSION); }
             set { }
         }
 
@@ -1326,7 +1343,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int ForceCloseTime { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Congelar Puerto Fuera de RTH (BUG-D2)", Description = "v6.0: true = no carga regreso a puerto ni velas flotantes antes de StartTime.", GroupName = "03. Horario Operativo", Order = 4)]
+        [Display(Name = "Congelar Puerto Fuera de RTH (Opcional)", Description = "false (v7.0 ganador): mantiene ganadores matutinos RTH. true: no carga puerto ni velas flotantes antes de StartTime.", GroupName = "00. Laboratorio / Switches A-B", Order = 3)]
         public bool FreezeCountersOutsideRth { get; set; }
 
         [NinjaScriptProperty]
@@ -1373,11 +1390,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(0.0, 20.0)]
-        [Display(Name = "Techo Velocidad TEMA 9 en T1 (MEJORA-D6)", Description = "v6.0: Velocidad máxima (pts/barra) permitida en TEMA 9 al disparar T1 para filtrar clímax verticales (2.20 por defecto | 0 = apagado).", GroupName = "04. Parámetros Gatillo Dumbo (T1)", Order = 8)]
+        [Display(Name = "Techo Velocidad TEMA 9 en T1 (Opcional)", Description = "0 (v7.0 ganador): apagado. >0: velocidad máxima (pts/barra) permitida en TEMA 9 al disparar T1.", GroupName = "00. Laboratorio / Switches A-B", Order = 6)]
         public double T1MaxTemaSlope { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Exigir Color Vela Gatillo en T1 (MEJORA-D4)", Description = "v6.0: true = la vela gatillo de T1 debe cerrar a favor (verde en Long / roja en Short).", GroupName = "04. Parámetros Gatillo Dumbo (T1)", Order = 9)]
+        [Display(Name = "Exigir Color Vela Gatillo en T1 (Opcional)", Description = "false (v7.0 ganador): no retrasa entradas T1. true: la barra gatillo de T1 debe cerrar a favor.", GroupName = "00. Laboratorio / Switches A-B", Order = 7)]
         public bool RequireT1TriggerCandleColor { get; set; }
 
         [NinjaScriptProperty]
@@ -1437,12 +1454,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(1, 15)]
-        [Display(Name = "Barras Descanso Relevos T4+ (MEJORA-D5)", Description = "v6.0: Barras de enfriamiento ampliado exclusivamente a partir de T4 en adelante (por defecto: 5 barras).", GroupName = "07. Campaña Relevos: Distancias Exteriores", Order = 1)]
+        [Display(Name = "Barras Descanso Relevos T4+ (Opcional)", Description = "Barras de enfriamiento ampliado si MaxRelayTicket > 3 y entra a T4+ (5 por defecto).", GroupName = "00. Laboratorio / Switches A-B", Order = 2)]
         public int RelayLateCooldownBars { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 99)]
-        [Display(Name = "Ticket Máximo de Campaña (MEJORA-D5)", Description = "v6.0: Límite máximo de relevos por ola (99 = ilimitado | 3 = cerrar campaña en T3).", GroupName = "07. Campaña Relevos: Distancias Exteriores", Order = 2)]
+        [Display(Name = "Ticket Máximo de Campaña", Description = "3 (v7.0 ganador): cierra la ola tras cobrar T3. 99 = relevos ilimitados.", GroupName = "00. Laboratorio / Switches A-B", Order = 1)]
         public int MaxRelayTicket { get; set; }
 
         [NinjaScriptProperty]
@@ -1487,7 +1504,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(0, 120)]
-        [Display(Name = "Tope SL Máximo Relevos T2/T3 (MEJORA-D2)", Description = "v6.1: StopMarket intrabar máximo en ticks del SL inicial para T2 y T3 (36tk por defecto = -$45 bruto MES | 0 = sin tope).", GroupName = "08. Opción B: Salto Escalonado de Stop Loss", Order = 7)]
+        [Display(Name = "Tope SL Máximo Relevos T2/T3 (Ticks)", Description = "0 (v7.0 ganador): sin tope intrabar. >0: StopMarket máximo en ticks para T2/T3.", GroupName = "00. Laboratorio / Switches A-B", Order = 5)]
         public int RelayMaxSlTicks { get; set; }
 
         [NinjaScriptProperty]
@@ -1496,7 +1513,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int SlBufferTicks { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Activar Candado MFE en T1 (MEJORA-D1)", Description = "v6.0: Protege ganancias de T1 por hitos MFE sin recortar el TP objetivo de 48 ticks.", GroupName = "08. Opción B: Salto Escalonado de Stop Loss", Order = 9)]
+        [Display(Name = "Activar Candado MFE en T1 (Opcional)", Description = "false (v7.0 ganador): deja respirar T1 hasta Midline. true: activa pisos MFE antes del TP de 48tk.", GroupName = "00. Laboratorio / Switches A-B", Order = 4)]
         public bool EnableT1MfeLock { get; set; }
 
         [NinjaScriptProperty]
