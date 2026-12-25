@@ -25,7 +25,7 @@ using NinjaTrader.NinjaScript.DrawingTools;
 // =========================================================================================================
 // ESTRATEGIA: Tick610_CascadaVegaES - "Cascada Vega ES/MES"
 // Desarrollado con Mentoría Cuantitativa Institucional para Gráficas de 610 Ticks en Futuros ES / MES.
-// VERSIÓN: 9.0 - Cascada Vega ES/MES [Selector 1/2/3 Contratos Cajero, Break-Even Global con Colchón, Stop Real Broker y Blindaje EMA 0.04]
+// VERSIÓN: 9.1 - Cascada Vega ES/MES [v9.0 + Laboratorio A/B: Velas V3/V4/V5, Línea Blanca Midline, Pista Libre y TP C1 Banda Azul]
 //
 // LOS ASES ACTIVOS:
 //   1. As 4: [Cascada]   - El Tren Bala Institucional con Entrada Rápida Pura
@@ -60,8 +60,34 @@ namespace NinjaTrader.NinjaScript.Strategies
         #region Variables y Enumeraciones
 
         // === CONSTANTES GLOBALES DE VERSIÓN Y ARQUITECTURA ===
-        public const string STRATEGY_VERSION = "9.0";
+        public const string STRATEGY_VERSION = "9.1";
+        public const string LAB_GROUP_NAME   = "00. Laboratorio / Switches A-B";
         public const string RATCHET_GROUP_NAME = "06. As 3: Ratchet v9.0";
+
+        // Etiqueta limpia en el panel de la gráfica (oculta la fila gigante de parámetros y URLs de NT8)
+        public override string DisplayName
+        {
+            get { return (State == State.SetDefaults || ChartControl == null) ? Name : string.Format("CascadaVega v{0}", STRATEGY_VERSION); }
+        }
+
+        // === ENUMERACIÓN DE CONFIRMACIÓN DE VELAS EN RATCHET (v9.1) ===
+        public enum RatchetCandleConfirmModeEnum
+        {
+            [Description("0. Off (v9.0 Base)")]
+            Off_BaseV90,
+
+            [Description("1. Últimas 2 velas cerradas a favor (V3 + V4)")]
+            Last2Candles_V3V4,
+
+            [Description("2. Últimas 3 velas cerradas a favor (V2 + V3 + V4)")]
+            Last3Candles_V2V3V4,
+
+            [Description("3. Todas las 4 velas desde Swing a favor (V1..V4)")]
+            All4Candles_V1toV4,
+
+            [Description("4. Esperar a Barra 5 (Pre-arma Swing 4 + exige V4 y V5)")]
+            WaitBar5_V4V5
+        }
 
         // === ENUMERACIÓN DE MODO OPERATIVO DE CASCADA v7.0 ===
         public enum CascadaModoEnum
@@ -125,6 +151,17 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double ratchetCajeroTpPrice = 0.0;      // v9.0: Precio TP Limit de El Cajero para modos de 1 y 2 contratos
         private double ratchetCurrentStopPrice = 0.0;   // v9.0: Precio del Stop Loss físico activo en el broker (SetStopLoss)
         private bool   ratchetGlobalBeActivated = false;// v9.0: Bandera que confirma que C2/C3 ya subieron a Break-Even Global con Colchón
+        // v9.1: Pre-armado para confirmación en Barra 5 tras Swing(4)
+        private bool   ratchetWait5LongArmed = false;
+        private int    ratchetWait5LongExpireBar = -1;
+        private int    ratchetWait5LongSwingBar = -1;
+        private double ratchetWait5LongSwingPrice = 0.0;
+        private bool   ratchetWait5LongEsPivoteExterior = false;
+        private bool   ratchetWait5ShortArmed = false;
+        private int    ratchetWait5ShortExpireBar = -1;
+        private int    ratchetWait5ShortSwingBar = -1;
+        private double ratchetWait5ShortSwingPrice = 0.0;
+        private bool   ratchetWait5ShortEsPivoteExterior = false;
 
         // === VARIABLES DEL AS 4: CASCADA (CAZADOR DE RÁPIDOS POR PENDIENTE NORMALIZADA + CANDADO SUELO $50) ===
         private int barsCascadaShortCount = 0;     // Barras con EMA200 > Upper 3.5 + 4 ticks (conteo de fondo)
@@ -314,6 +351,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RatchetBeCommissionBufferTicks              = 3;      // v9.0: Ticks reservados de C1 para comisiones al calcular BE Global (3 ticks = $3.75 USD MES)
                 RatchetBeMaxCushionTicks                    = 10;     // v9.0: Colchón máximo de respiro detrás de la entrada en BE Global (10 ticks)
                 RatchetUseBrokerStopOrder                   = true;   // v9.0: Colocar Stop Loss físico real en el broker (SetStopLoss) para evitar deslizamientos OnBarClose
+
+                // 00. Laboratorio / Switches A-B (v9.1 — Todos en Off/false/0 por defecto = paridad exacta con v9.0)
+                RatchetCandleConfirmMode                    = RatchetCandleConfirmModeEnum.Off_BaseV90;
+                RatchetAllowMiddleZone                      = false;
+                RatchetMaxSeparationOverridePct             = 0.0;
+                RatchetMinPreMidlineTicks                   = 0.0;
+                RatchetMinRoomToBand35Ticks                 = 0.0;
+                RatchetUseMidlineSlInMiddleZone             = false;
+                RatchetC1TpAtBand175                        = false;
+                RatchetC1MfeBeEnabled                       = false;
 
                 // Parámetros del As 4: Cascada (Cazador de Rápidos por Pendiente Normalizada + Candado Suelo $50)
                 CascadaEnabled                              = true;   // Activar As 4 Cascada Surfer (v8.1)
@@ -1377,6 +1424,102 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // =========================================================================
         // AS 3: RATCHET v7.0 (SWING SURFER DE EXPANSIÓN ESTRUCTURAL - LARGOS)
+        /// <summary>
+        /// Verifica la regla de confirmación de color de velas configurada para Ratchet v9.1.
+        /// </summary>
+        private bool PassesRatchetCandleRule(bool isLong, int strength, bool isDelayedBar5)
+        {
+            switch (RatchetCandleConfirmMode)
+            {
+                case RatchetCandleConfirmModeEnum.Last2Candles_V3V4:
+                    return AreRecentCandlesInDirection(isLong, 2);
+                case RatchetCandleConfirmModeEnum.Last3Candles_V2V3V4:
+                    return AreRecentCandlesInDirection(isLong, 3);
+                case RatchetCandleConfirmModeEnum.All4Candles_V1toV4:
+                    return AreRecentCandlesInDirection(isLong, Math.Max(1, strength));
+                case RatchetCandleConfirmModeEnum.WaitBar5_V4V5:
+                    // Al pre-armar en V4 exige V4 [0] a favor; al disparar en V5 exige V4 [1] y V5 [0] a favor
+                    return AreRecentCandlesInDirection(isLong, isDelayedBar5 ? 2 : 1);
+                default:
+                    return true;
+            }
+        }
+
+        private bool AreRecentCandlesInDirection(bool isLong, int candleCount)
+        {
+            if (CurrentBar < candleCount) return false;
+            for (int i = 0; i < candleCount; i++)
+            {
+                if (isLong ? (Close[i] <= Open[i]) : (Close[i] >= Open[i]))
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Valida Zona respecto a Línea Blanca (Midline), bloqueo de choque pegado a Midline (#midline-cerca)
+        /// y pista mínima libre hasta Banda Grande 3.5 para Ratchet v9.1.
+        /// </summary>
+        private bool ValidateRatchetZoneAndRunway(bool isLong, out int startingZone, out string rejectReason)
+        {
+            startingZone = 0;
+            rejectReason = string.Empty;
+
+            double midline = keltnerBig.Midline[0];
+            double band175 = isLong ? keltnerSmall.Upper[0] : keltnerSmall.Lower[0];
+            double band35  = isLong ? keltnerBig.Upper[0]   : keltnerBig.Lower[0];
+
+            bool isPastMidline = isLong ? (Close[0] > midline) : (Close[0] < midline);
+            bool isPastBand175 = isLong ? (Close[0] > band175) : (Close[0] < band175);
+
+            // 1. Bloqueo de choque pegado antes de cruzar Midline (#midline-cerca)
+            if (RatchetMinPreMidlineTicks > 0.0 && !isPastMidline)
+            {
+                double distToMidlineTicks = (isLong ? (midline - Close[0]) : (Close[0] - midline)) / TickSize;
+                if (distToMidlineTicks <= RatchetMinPreMidlineTicks)
+                {
+                    rejectReason = string.Format("Pegado antes de Midline ({0:F1}tk <= {1:F1}tk mín requeridos — filtro #midline-cerca).",
+                        distToMidlineTicks, RatchetMinPreMidlineTicks);
+                    return false;
+                }
+            }
+
+            // 2. Permiso de Línea Blanca / Zona Media
+            if (RatchetAllowMiddleZone)
+            {
+                // Permite Zona 0 y Zona 1 (hasta Banda 1.75); prohíbe perseguir más allá de Banda 1.75
+                if (isPastBand175)
+                {
+                    rejectReason = string.Format("Superó Banda Azul 1.75 ({0:F2} vs {1:F2}). Zona Media permitida solo hasta Banda 1.75.", Close[0], band175);
+                    return false;
+                }
+            }
+            else if (RatchetRequireOriginZoneOnly && isPastMidline)
+            {
+                double ticksOver = Math.Abs(Close[0] - midline) / TickSize;
+                rejectReason = string.Format("Cerró en {0:F2} ({1:F1}tk más allá de Línea Media {2:F2}). Solo descuento/sobreprecio activo.",
+                    Close[0], ticksOver, midline);
+                return false;
+            }
+
+            // 3. Pista mínima libre restante hacia Banda Grande 3.5 (solo útil si exige espacio para C1/C2)
+            if (RatchetMinRoomToBand35Ticks > 0.0)
+            {
+                double roomTicks = (isLong ? (band35 - Close[0]) : (Close[0] - band35)) / TickSize;
+                if (roomTicks < RatchetMinRoomToBand35Ticks)
+                {
+                    rejectReason = string.Format("Pista libre insuficiente hasta Banda 3.5 ({0:F1}tk < {1:F1}tk mín requeridos).",
+                        roomTicks, RatchetMinRoomToBand35Ticks);
+                    return false;
+                }
+            }
+
+            startingZone = isPastBand175 ? 2 : (isPastMidline ? 1 : 0);
+            return true;
+        }
+
+        // =========================================================================
+        // AS 3: RATCHET v9.1 (SWING SURFER DE EXPANSIÓN ESTRUCTURAL - LARGOS)
         // =========================================================================
         private void EvaluateAs3_Ratchet_Long()
         {
@@ -1386,6 +1529,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // Cuarentena estricta obligatoria tras Stop Loss o Aborto Prematuro. Evita ametrallamiento.
             if (CurrentBar < ratchetLongCooldownUntilBar)
             {
+                ratchetWait5LongArmed = false;
                 return;
             }
 
@@ -1393,14 +1537,38 @@ namespace NinjaTrader.NinjaScript.Strategies
             int strength = Math.Max(1, RatchetSwingStrength);
             if (CurrentBar < (strength * 2) + 5) return;
 
-            // El Swing Low se confirma en la barra actual, habiendo ocurrido exactamente 'strength' barras atrás
-            int swingBarAgo = swing4.SwingLowBar(0, 1, strength * 4);
-            if (swingBarAgo != strength) return; // Solo evaluamos en la barra exacta donde se confirma el Swing Low
+            bool isDelayedBar5 = false;
+            int swingBarAgo = -1;
+            int absoluteSwingBar = -1;
+            double swingLowPrice = 0.0;
+            bool esPivoteExteriorBajo = false;
 
-            int absoluteSwingBar = CurrentBar - swingBarAgo;
-            if (absoluteSwingBar == ratchetLastSwingLowBar) return; // Evita disparar dos veces en el mismo pivote
+            if (RatchetCandleConfirmMode == RatchetCandleConfirmModeEnum.WaitBar5_V4V5 && ratchetWait5LongArmed)
+            {
+                bool isExpectedBar5 = (CurrentBar == ratchetWait5LongExpireBar);
+                ratchetWait5LongArmed = false;
+                if (isExpectedBar5 && CurrentBar - ratchetWait5LongSwingBar > 0 && Low[0] > ratchetWait5LongSwingPrice)
+                {
+                    isDelayedBar5 = true;
+                    absoluteSwingBar = ratchetWait5LongSwingBar;
+                    swingBarAgo = CurrentBar - absoluteSwingBar;
+                    swingLowPrice = ratchetWait5LongSwingPrice;
+                    esPivoteExteriorBajo = ratchetWait5LongEsPivoteExterior;
+                }
+            }
 
-            double swingLowPrice = Low[swingBarAgo];
+            if (!isDelayedBar5)
+            {
+                // El Swing Low se confirma en la barra actual, habiendo ocurrido exactamente 'strength' barras atrás
+                swingBarAgo = swing4.SwingLowBar(0, 1, strength * 4);
+                if (swingBarAgo != strength) return; // Solo evaluamos en la barra exacta donde se confirma el Swing Low
+
+                absoluteSwingBar = CurrentBar - swingBarAgo;
+                if (absoluteSwingBar == ratchetLastSwingLowBar) return; // Evita disparar dos veces en el mismo pivote
+
+                swingLowPrice = Low[swingBarAgo];
+                esPivoteExteriorBajo = (swingLowPrice < keltnerBig.Lower[swingBarAgo]);
+            }
 
             // Ancho total del canal (Banda 3.5 superior a Banda 3.5 inferior) para cálculos porcentuales dinámicos (v8.3)
             double channelHeight = keltnerBig.Upper[0] - keltnerBig.Lower[0];
@@ -1416,17 +1584,17 @@ namespace NinjaTrader.NinjaScript.Strategies
             double emaSeparationPercent = (channelHeight > 0) ? ((keltnerSmall.Lower[0] - ema200[0]) / channelHeight) * 100.0 : 0.0;
             double normSlopeEma200 = GetNormalizedSlope(ema200);
 
-            bool esPivoteExteriorBajo = (swingLowPrice < lowerBigAtSwing);
             double normSlope = GetNormalizedSlope(keltnerBig.Midline);
             double tema9SwingSlope = (tema9[0] - tema9[swingBarAgo]) / (double)swingBarAgo;
 
+            double effectiveMaxSepPct = (RatchetMaxSeparationOverridePct > 0.0) ? RatchetMaxSeparationOverridePct : RatchetMaxSeparationPercent;
             double lowSeparationTicks = (Low[0] - swingLowPrice) / TickSize;
             double separationDistanceLong = Close[0] - swingLowPrice;
-            double maxAllowedSeparationLong = channelHeight * (RatchetMaxSeparationPercent / 100.0);
+            double maxAllowedSeparationLong = channelHeight * (effectiveMaxSepPct / 100.0);
             double separationPercentLong = (channelHeight > 0) ? (separationDistanceLong / channelHeight) * 100.0 : 0.0;
 
             string radiografiaLog = string.Format("Profundidad: {0:F3}% (mín {1:F1}%) | Sep EMA200: {2:F3}% (mín {3:F1}%) | Pend EMA200: {4:+0.0000;-0.0000;0.0000} (mín {5:F2}) | Persecución: {6:F3}% (máx {7:F1}%) | Sep Base/Swing: {8:F0}tk (mín {9}tk) | Pend Midline: {10:+0.0000;-0.0000;0.0000} | TEMA9 Slope({11}b): {12:+0.0000;-0.0000;0.0000}",
-                swingDepthPercent, RatchetMinSwingDepthPercent, emaSeparationPercent, RatchetEmaMinSeparationPercent, normSlopeEma200, RatchetEmaMinSlopeThreshold, separationPercentLong, RatchetMaxSeparationPercent, lowSeparationTicks, RatchetMinLowSeparationTicks, normSlope, swingBarAgo, tema9SwingSlope);
+                swingDepthPercent, RatchetMinSwingDepthPercent, emaSeparationPercent, RatchetEmaMinSeparationPercent, normSlopeEma200, RatchetEmaMinSlopeThreshold, separationPercentLong, effectiveMaxSepPct, lowSeparationTicks, RatchetMinLowSeparationTicks, normSlope, swingBarAgo, tema9SwingSlope);
 
             // 1. FILTRO MACRO INSTITUCIONAL Y ANTI-PICADILLO (v8.3 Porcentual Dinámico):
             bool emaSeparadaAfueraLong = (ema200[0] <= requiredEmaMaxPrice);
@@ -1470,59 +1638,69 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
             }
 
-            // 5. FILTRO ANTI-PERSECUCIÓN PORCENTUAL DINÁMICO (v8.3):
-            if (separationDistanceLong > maxAllowedSeparationLong)
+            // Si estamos pre-armando Barra 5 en Long desde V4, validamos aquí estructura base + color V4 y esperamos a V5
+            if (!isDelayedBar5 && RatchetCandleConfirmMode == RatchetCandleConfirmModeEnum.WaitBar5_V4V5)
             {
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Persecución excesiva ({1:F3}% > {2:F1}% máx permitido [{3:F2} pts]). Precio sobre-extendido.\n>>> RADIOGRAFÍA: {4}",
-                    Time[0], separationPercentLong, RatchetMaxSeparationPercent, maxAllowedSeparationLong, radiografiaLog));
+                if (Close[0] > keltnerBig.Upper[0] || !PassesRatchetCandleRule(true, strength, false))
+                    return;
+
+                ratchetWait5LongArmed = true;
+                ratchetWait5LongExpireBar = CurrentBar + 1;
+                ratchetWait5LongSwingBar = absoluteSwingBar;
+                ratchetWait5LongSwingPrice = swingLowPrice;
+                ratchetWait5LongEsPivoteExterior = esPivoteExteriorBajo;
                 return;
             }
 
-            // 6. FILTRO ANTI-KAMIKAZE: No disparar si la 4ª barra ya cerró por fuera de Upper 3.5
+            // 5. FILTRO ANTI-PERSECUCIÓN PORCENTUAL DINÁMICO (v8.3 / v9.1):
+            if (separationDistanceLong > maxAllowedSeparationLong)
+            {
+                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Persecución excesiva ({1:F3}% > {2:F1}% máx permitido [{3:F2} pts]). Precio sobre-extendido.\n>>> RADIOGRAFÍA: {4}",
+                    Time[0], separationPercentLong, effectiveMaxSepPct, maxAllowedSeparationLong, radiografiaLog));
+                return;
+            }
+
+            // 6. FILTRO ANTI-KAMIKAZE: No disparar si la barra gatillo ya cerró por fuera de Upper 3.5
             double upperBigCurrent = keltnerBig.Upper[0];
             if (Close[0] > upperBigCurrent)
             {
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Anti-Kamikaze activado. Vela 4 cerró fuera de Upper 3.5 ({1:F2} > {2:F2}). Clímax extremo.\n>>> RADIOGRAFÍA: {3}",
+                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Anti-Kamikaze activado. Barra gatillo cerró fuera de Upper 3.5 ({1:F2} > {2:F2}). Clímax extremo.\n>>> RADIOGRAFÍA: {3}",
                     Time[0], Close[0], upperBigCurrent, radiografiaLog));
                 return;
             }
 
-            // 7. FILTRO DE ACCIÓN DEL PRECIO (PELDAÑO EN VELA 4):
-            // Si RatchetStrictPeldanoEnabled es true (por defecto): Exige peldaño puro con ambos extremos (High >= High[1] y Low > Low[1]).
-            // Si es false: Exige únicamente que el máximo sea mayor O IGUAL al anterior (High >= High[1]), sin importar si Low[0] <= Low[1] (mecha contraria v8.3).
+            // 7. FILTRO DE ACCIÓN DEL PRECIO (PELDAÑO EN VELA GATILLO):
             bool fallaPeldanoLong = RatchetStrictPeldanoEnabled ? (High[0] < High[1] || Low[0] <= Low[1]) : (High[0] < High[1]);
             if (fallaPeldanoLong)
             {
                 string razonPeldano = RatchetStrictPeldanoEnabled
-                    ? string.Format("Vela 4 no formó peldaño alcista estricto (High: {0:F2} vs {1:F2}, Low: {2:F2} vs {3:F2}).", High[0], High[1], Low[0], Low[1])
-                    : string.Format("Vela 4 no alcanzó el máximo de la vela previa (High: {0:F2} < {1:F2}).", High[0], High[1]);
+                    ? string.Format("Vela gatillo no formó peldaño alcista estricto (High: {0:F2} vs {1:F2}, Low: {2:F2} vs {3:F2}).", High[0], High[1], Low[0], Low[1])
+                    : string.Format("Vela gatillo no alcanzó el máximo de la vela previa (High: {0:F2} < {1:F2}).", High[0], High[1]);
 
                 Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: {2} Falta de momentum.\n>>> RADIOGRAFÍA: {3}",
                     Time[0], STRATEGY_VERSION, razonPeldano, radiografiaLog));
                 return;
             }
 
-            // 8. FILTRO MAYORISTA / SOLO DESCUENTO (LÍNEA MEDIA ESTRICTA v8.3):
-            // Si RatchetRequireOriginZoneOnly está activo (True por defecto), el precio DEBE cerrar en o por debajo de la Línea Media (Close[0] <= Midline).
-            // Prohíbe comprar en sobreprecio / fuera de zona de descuento para evitar trampas de liquidez y muertes en la cuna.
-            double midlineCurrent = keltnerBig.Midline[0];
-            double upperSmallCurrent = keltnerSmall.Upper[0];
-
-            if (RatchetRequireOriginZoneOnly && Close[0] > midlineCurrent)
+            // 7b. FILTRO DE COLOR DE VELAS (v9.1): Rechaza #vela4-color-contra / #vela5-color-contra según modo elegido
+            if (!PassesRatchetCandleRule(true, strength, isDelayedBar5))
             {
-                double ticksOverMidline = (Close[0] - midlineCurrent) / TickSize;
-                Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Vela 4 cerró a {2:F2} (+{3:F2} pts / +{4:F1}tk por encima de Línea Media {5:F2}). Prohibido comprar caro fuera de zona de descuento institucional.\n>>> RADIOGRAFÍA: {6}",
-                    Time[0], STRATEGY_VERSION, Close[0], (Close[0] - midlineCurrent), ticksOverMidline, midlineCurrent, radiografiaLog));
+                Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Regla de confirmación de velas ({2}) incumplida (vela contraria).\n>>> RADIOGRAFÍA: {3}",
+                    Time[0], STRATEGY_VERSION, RatchetCandleConfirmMode, radiografiaLog));
                 return;
             }
 
-            // DETECCIÓN DE ZONA DE NACIMIENTO (0 = Fondo <= Midline, 1 = Media a Azul, 2 = Cohete > Azul)
-            if (Close[0] > upperSmallCurrent)
-                ratchetStartingZone = 2; // Nació arriba de Banda Azul (Modo Cohete: SL Línea Media)
-            else if (Close[0] > midlineCurrent)
-                ratchetStartingZone = 1; // Nació entre Midline y Banda Azul (SL Swing)
-            else
-                ratchetStartingZone = 0; // Nació en zona baja <= Midline (SL Swing)
+            // 8. FILTRO DE LÍNEA BLANCA (MIDLINE), BLOQUEO #midline-cerca Y PISTA LIBRE (v8.3 / v9.1):
+            double midlineCurrent = keltnerBig.Midline[0];
+            string zoneRejectReason;
+            int computedZone;
+            if (!ValidateRatchetZoneAndRunway(true, out computedZone, out zoneRejectReason))
+            {
+                Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: {2}\n>>> RADIOGRAFÍA: {3}",
+                    Time[0], STRATEGY_VERSION, zoneRejectReason, radiografiaLog));
+                return;
+            }
+            ratchetStartingZone = computedZone;
 
             // ¡GATILLO A MERCADO SIN MIEDO!
             ratchetLastSwingLowBar = absoluteSwingBar;
@@ -1559,6 +1737,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // Cuarentena estricta obligatoria tras Stop Loss o Aborto Prematuro. Evita ametrallamiento.
             if (CurrentBar < ratchetShortCooldownUntilBar)
             {
+                ratchetWait5ShortArmed = false;
                 return;
             }
 
@@ -1566,14 +1745,38 @@ namespace NinjaTrader.NinjaScript.Strategies
             int strength = Math.Max(1, RatchetSwingStrength);
             if (CurrentBar < (strength * 2) + 5) return;
 
-            // El Swing High se confirma en la barra actual, habiendo ocurrido exactamente 'strength' barras atrás
-            int swingBarAgo = swing4.SwingHighBar(0, 1, strength * 4);
-            if (swingBarAgo != strength) return; // Solo evaluamos en la barra exacta donde se confirma el Swing High
+            bool isDelayedBar5 = false;
+            int swingBarAgo = -1;
+            int absoluteSwingBar = -1;
+            double swingHighPrice = 0.0;
+            bool esPivoteExteriorAlto = false;
 
-            int absoluteSwingBar = CurrentBar - swingBarAgo;
-            if (absoluteSwingBar == ratchetLastSwingHighBar) return; // Evita disparar dos veces en el mismo pivote
+            if (RatchetCandleConfirmMode == RatchetCandleConfirmModeEnum.WaitBar5_V4V5 && ratchetWait5ShortArmed)
+            {
+                bool isExpectedBar5 = (CurrentBar == ratchetWait5ShortExpireBar);
+                ratchetWait5ShortArmed = false;
+                if (isExpectedBar5 && CurrentBar - ratchetWait5ShortSwingBar > 0 && High[0] < ratchetWait5ShortSwingPrice)
+                {
+                    isDelayedBar5 = true;
+                    absoluteSwingBar = ratchetWait5ShortSwingBar;
+                    swingBarAgo = CurrentBar - absoluteSwingBar;
+                    swingHighPrice = ratchetWait5ShortSwingPrice;
+                    esPivoteExteriorAlto = ratchetWait5ShortEsPivoteExterior;
+                }
+            }
 
-            double swingHighPrice = High[swingBarAgo];
+            if (!isDelayedBar5)
+            {
+                // El Swing High se confirma en la barra actual, habiendo ocurrido exactamente 'strength' barras atrás
+                swingBarAgo = swing4.SwingHighBar(0, 1, strength * 4);
+                if (swingBarAgo != strength) return; // Solo evaluamos en la barra exacta donde se confirma el Swing High
+
+                absoluteSwingBar = CurrentBar - swingBarAgo;
+                if (absoluteSwingBar == ratchetLastSwingHighBar) return; // Evita disparar dos veces en el mismo pivote
+
+                swingHighPrice = High[swingBarAgo];
+                esPivoteExteriorAlto = (swingHighPrice > keltnerBig.Upper[swingBarAgo]);
+            }
 
             // Ancho total del canal (Banda 3.5 superior a Banda 3.5 inferior) para cálculos porcentuales dinámicos (v8.3)
             double channelHeight = keltnerBig.Upper[0] - keltnerBig.Lower[0];
@@ -1589,17 +1792,17 @@ namespace NinjaTrader.NinjaScript.Strategies
             double emaSeparationPercentShort = (channelHeight > 0) ? ((ema200[0] - keltnerSmall.Upper[0]) / channelHeight) * 100.0 : 0.0;
             double normSlopeEma200 = GetNormalizedSlope(ema200);
 
-            bool esPivoteExteriorAlto = (swingHighPrice > upperBigAtSwing);
             double normSlope = GetNormalizedSlope(keltnerBig.Midline);
             double tema9SwingSlope = (tema9[0] - tema9[swingBarAgo]) / (double)swingBarAgo;
 
+            double effectiveMaxSepPct = (RatchetMaxSeparationOverridePct > 0.0) ? RatchetMaxSeparationOverridePct : RatchetMaxSeparationPercent;
             double highSeparationTicks = (swingHighPrice - High[0]) / TickSize;
             double separationDistanceShort = swingHighPrice - Close[0];
-            double maxAllowedSeparationShort = channelHeight * (RatchetMaxSeparationPercent / 100.0);
+            double maxAllowedSeparationShort = channelHeight * (effectiveMaxSepPct / 100.0);
             double separationPercentShort = (channelHeight > 0) ? (separationDistanceShort / channelHeight) * 100.0 : 0.0;
 
             string radiografiaLogShort = string.Format("Profundidad: {0:F3}% (mín {1:F1}%) | Sep EMA200: {2:F3}% (mín {3:F1}%) | Pend EMA200: {4:+0.0000;-0.0000;0.0000} (mín {5:F2}) | Persecución: {6:F3}% (máx {7:F1}%) | Sep Base/Techo: {8:F0}tk (mín {9}tk) | Pend Midline: {10:+0.0000;-0.0000;0.0000} | TEMA9 Slope({11}b): {12:+0.0000;-0.0000;0.0000}",
-                swingDepthPercentShort, RatchetMinSwingDepthPercent, emaSeparationPercentShort, RatchetEmaMinSeparationPercent, normSlopeEma200, -RatchetEmaMinSlopeThreshold, separationPercentShort, RatchetMaxSeparationPercent, highSeparationTicks, RatchetMinLowSeparationTicks, normSlope, swingBarAgo, tema9SwingSlope);
+                swingDepthPercentShort, RatchetMinSwingDepthPercent, emaSeparationPercentShort, RatchetEmaMinSeparationPercent, normSlopeEma200, -RatchetEmaMinSlopeThreshold, separationPercentShort, effectiveMaxSepPct, highSeparationTicks, RatchetMinLowSeparationTicks, normSlope, swingBarAgo, tema9SwingSlope);
 
             // 1. FILTRO MACRO INSTITUCIONAL Y ANTI-PICADILLO (v8.3 Porcentual Dinámico):
             bool emaSeparadaAfueraShort = (ema200[0] >= requiredEmaMinPrice);
@@ -1643,59 +1846,69 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
             }
 
-            // 5. FILTRO ANTI-PERSECUCIÓN PORCENTUAL DINÁMICO (v8.3):
-            if (separationDistanceShort > maxAllowedSeparationShort)
+            // Si estamos pre-armando Barra 5 en Short desde V4, validamos aquí estructura base + color V4 y esperamos a V5
+            if (!isDelayedBar5 && RatchetCandleConfirmMode == RatchetCandleConfirmModeEnum.WaitBar5_V4V5)
             {
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Persecución excesiva ({1:F3}% > {2:F1}% máx permitido [{3:F2} pts]). Precio sobre-extendido.\n>>> RADIOGRAFÍA: {4}",
-                    Time[0], separationPercentShort, RatchetMaxSeparationPercent, maxAllowedSeparationShort, radiografiaLogShort));
+                if (Close[0] < keltnerBig.Lower[0] || !PassesRatchetCandleRule(false, strength, false))
+                    return;
+
+                ratchetWait5ShortArmed = true;
+                ratchetWait5ShortExpireBar = CurrentBar + 1;
+                ratchetWait5ShortSwingBar = absoluteSwingBar;
+                ratchetWait5ShortSwingPrice = swingHighPrice;
+                ratchetWait5ShortEsPivoteExterior = esPivoteExteriorAlto;
                 return;
             }
 
-            // 6. FILTRO ANTI-KAMIKAZE: No disparar si la 4ª barra ya cerró por fuera de Lower 3.5
+            // 5. FILTRO ANTI-PERSECUCIÓN PORCENTUAL DINÁMICO (v8.3 / v9.1):
+            if (separationDistanceShort > maxAllowedSeparationShort)
+            {
+                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Persecución excesiva ({1:F3}% > {2:F1}% máx permitido [{3:F2} pts]). Precio sobre-extendido.\n>>> RADIOGRAFÍA: {4}",
+                    Time[0], separationPercentShort, effectiveMaxSepPct, maxAllowedSeparationShort, radiografiaLogShort));
+                return;
+            }
+
+            // 6. FILTRO ANTI-KAMIKAZE: No disparar si la barra gatillo ya cerró por fuera de Lower 3.5
             double lowerBigCurrent = keltnerBig.Lower[0];
             if (Close[0] < lowerBigCurrent)
             {
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Anti-Kamikaze activado. Vela 4 cerró fuera de Lower 3.5 ({1:F2} < {2:F2}). Clímax extremo.\n>>> RADIOGRAFÍA: {3}",
+                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Anti-Kamikaze activado. Barra gatillo cerró fuera de Lower 3.5 ({1:F2} < {2:F2}). Clímax extremo.\n>>> RADIOGRAFÍA: {3}",
                     Time[0], Close[0], lowerBigCurrent, radiografiaLogShort));
                 return;
             }
 
-            // 7. FILTRO DE ACCIÓN DEL PRECIO (PELDAÑO EN VELA 4):
-            // Si RatchetStrictPeldanoEnabled es true (por defecto): Exige peldaño puro con ambos extremos (Low <= Low[1] y High < High[1]).
-            // Si es false: Exige únicamente que el mínimo sea menor O IGUAL al anterior (Low <= Low[1]), sin importar si High[0] >= High[1] (mecha contraria v8.3).
+            // 7. FILTRO DE ACCIÓN DEL PRECIO (PELDAÑO EN VELA GATILLO):
             bool fallaPeldanoShort = RatchetStrictPeldanoEnabled ? (Low[0] > Low[1] || High[0] >= High[1]) : (Low[0] > Low[1]);
             if (fallaPeldanoShort)
             {
                 string razonPeldano = RatchetStrictPeldanoEnabled
-                    ? string.Format("Vela 4 no formó peldaño bajista estricto (Low: {0:F2} vs {1:F2}, High: {2:F2} vs {3:F2}).", Low[0], Low[1], High[0], High[1])
-                    : string.Format("Vela 4 no alcanzó el mínimo de la vela previa (Low: {0:F2} > {1:F2}).", Low[0], Low[1]);
+                    ? string.Format("Vela gatillo no formó peldaño bajista estricto (Low: {0:F2} vs {1:F2}, High: {2:F2} vs {3:F2}).", Low[0], Low[1], High[0], High[1])
+                    : string.Format("Vela gatillo no alcanzó el mínimo de la vela previa (Low: {0:F2} > {1:F2}).", Low[0], Low[1]);
 
                 Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: {2} Falta de momentum.\n>>> RADIOGRAFÍA: {3}",
                     Time[0], STRATEGY_VERSION, razonPeldano, radiografiaLogShort));
                 return;
             }
 
-            // 8. FILTRO MAYORISTA / SOLO SOBREPRECIO (LÍNEA MEDIA ESTRICTA v8.3):
-            // Si RatchetRequireOriginZoneOnly está activo (True por defecto), el precio DEBE cerrar en o por encima de la Línea Media (Close[0] >= Midline).
-            // Prohíbe vender barato / fuera de zona de sobreprecio para evitar trampas de liquidez y muertes en la cuna.
-            double midlineCurrent = keltnerBig.Midline[0];
-            double lowerSmallCurrent = keltnerSmall.Lower[0];
-
-            if (RatchetRequireOriginZoneOnly && Close[0] < midlineCurrent)
+            // 7b. FILTRO DE COLOR DE VELAS (v9.1): Rechaza #vela4-color-contra / #vela5-color-contra según modo elegido
+            if (!PassesRatchetCandleRule(false, strength, isDelayedBar5))
             {
-                double ticksUnderMidline = (midlineCurrent - Close[0]) / TickSize;
-                Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Vela 4 cerró a {2:F2} (-{3:F2} pts / -{4:F1}tk por debajo de Línea Media {5:F2}). Prohibido vender barato fuera de zona de sobreprecio institucional.\n>>> RADIOGRAFÍA: {6}",
-                    Time[0], STRATEGY_VERSION, Close[0], (midlineCurrent - Close[0]), ticksUnderMidline, midlineCurrent, radiografiaLogShort));
+                Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Regla de confirmación de velas ({2}) incumplida (vela contraria).\n>>> RADIOGRAFÍA: {3}",
+                    Time[0], STRATEGY_VERSION, RatchetCandleConfirmMode, radiografiaLogShort));
                 return;
             }
 
-            // DETECCIÓN DE ZONA DE NACIMIENTO (0 = Techo >= Midline, 1 = Media a Azul, 2 = Cohete < Azul)
-            if (Close[0] < lowerSmallCurrent)
-                ratchetStartingZone = 2; // Nació abajo de Banda Azul (Modo Cohete Bajista: SL Línea Media)
-            else if (Close[0] < midlineCurrent)
-                ratchetStartingZone = 1; // Nació entre Midline y Banda Azul (SL Swing High)
-            else
-                ratchetStartingZone = 0; // Nació en zona alta >= Midline (SL Swing High)
+            // 8. FILTRO DE LÍNEA BLANCA (MIDLINE), BLOQUEO #midline-cerca Y PISTA LIBRE (v8.3 / v9.1):
+            double midlineCurrent = keltnerBig.Midline[0];
+            string zoneRejectReason;
+            int computedZone;
+            if (!ValidateRatchetZoneAndRunway(false, out computedZone, out zoneRejectReason))
+            {
+                Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: {2}\n>>> RADIOGRAFÍA: {3}",
+                    Time[0], STRATEGY_VERSION, zoneRejectReason, radiografiaLogShort));
+                return;
+            }
+            ratchetStartingZone = computedZone;
 
             // ¡GATILLO A MERCADO SIN MIEDO!
             ratchetLastSwingHighBar = absoluteSwingBar;
@@ -2237,9 +2450,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                     }
                     else
                     {
-                        // SL inicial fijo bajo el Swing Low confirmado con tope de seguridad
+                        // SL inicial fijo bajo el Swing Low confirmado (o detrás de Midline si v9.1 Zona Media está activo)
+                        double baseSl = ratchetInitialSlPrice;
+                        if (ratchetStartingZone == 1 && RatchetUseMidlineSlInMiddleZone)
+                            baseSl = Math.Max(baseSl, keltnerBig.Midline[0] - (3 * TickSize));
                         double maxSafeSl = Close[0] - (RatchetMaxSlTicks * TickSize);
-                        initialSlPrice = Math.Max(ratchetInitialSlPrice, maxSafeSl);
+                        initialSlPrice = Math.Max(baseSl, maxSafeSl);
                     }
                     Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SL INICIAL FIJADO] Zona: {6} | Entrada Long @ {1:F2} | SL en {2:F2} ({3:F1} ticks de riesgo | Tope máx {4}tk = -${5:F2} USD). Trailing Estructural por Pisos de Cemento armado.",
                         Time[0], Close[0], initialSlPrice, (Close[0] - initialSlPrice) / TickSize, RatchetMaxSlTicks, (RatchetMaxSlTicks * TickSize * Instrument.MasterInstrument.PointValue * activeTradeContracts),
@@ -2276,27 +2492,54 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if (ratchetEntryQty == 1)
                     {
                         string c1Sig = signalName + "_C1";
-                        ratchetCajeroTpPrice = Instrument.MasterInstrument.RoundToTickSize(Close[0] + (RatchetCajeroTargetTicks * TickSize));
-                        if (RatchetUseBrokerStopOrder)
-                            SetStopLoss(c1Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
-                        SetProfitTarget(c1Sig, CalculationMode.Ticks, RatchetCajeroTargetTicks);
-                        Print(string.Format("{0} - [CASCADA_VEGA v{1} | MODO 1 CONTRATO (CAJERO SOLITARIO OCO)] Stop Broker: {2:F2} | Profit Target (+{3}tk ~ {4:F2})",
-                            Time[0], STRATEGY_VERSION, ratchetCurrentStopPrice, RatchetCajeroTargetTicks, ratchetCajeroTpPrice));
+                        if (RatchetC1TpAtBand175)
+                        {
+                            ratchetCajeroTpPrice = Math.Max(Close[0] + TickSize, Instrument.MasterInstrument.RoundToTickSize(keltnerSmall.Upper[0]));
+                            if (RatchetUseBrokerStopOrder)
+                                SetStopLoss(c1Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                            ExitLongLimit(1, ratchetCajeroTpPrice, "Exit_Ratchet_C1_Band175", c1Sig);
+                            Print(string.Format("{0} - [CASCADA_VEGA v{1} | MODO 1 CONTRATO (BANDA AZUL 1.75)] Stop Broker: {2:F2} | TP Banda 1.75 ({3:F2})",
+                                Time[0], STRATEGY_VERSION, ratchetCurrentStopPrice, ratchetCajeroTpPrice));
+                        }
+                        else
+                        {
+                            ratchetCajeroTpPrice = Instrument.MasterInstrument.RoundToTickSize(Close[0] + (RatchetCajeroTargetTicks * TickSize));
+                            if (RatchetUseBrokerStopOrder)
+                                SetStopLoss(c1Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                            SetProfitTarget(c1Sig, CalculationMode.Ticks, RatchetCajeroTargetTicks);
+                            Print(string.Format("{0} - [CASCADA_VEGA v{1} | MODO 1 CONTRATO (CAJERO SOLITARIO OCO)] Stop Broker: {2:F2} | Profit Target (+{3}tk ~ {4:F2})",
+                                Time[0], STRATEGY_VERSION, ratchetCurrentStopPrice, RatchetCajeroTargetTicks, ratchetCajeroTpPrice));
+                        }
                         EnterLong(1, c1Sig);
                     }
                     else if (ratchetEntryQty == 2)
                     {
                         string c1Sig = signalName + "_C1";
                         string c2Sig = signalName + "_C2";
-                        ratchetCajeroTpPrice = Instrument.MasterInstrument.RoundToTickSize(Close[0] + (RatchetCajeroTargetTicks * TickSize));
-                        if (RatchetUseBrokerStopOrder)
+                        if (RatchetC1TpAtBand175)
                         {
-                            SetStopLoss(c1Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
-                            SetStopLoss(c2Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                            ratchetCajeroTpPrice = Math.Max(Close[0] + TickSize, Instrument.MasterInstrument.RoundToTickSize(keltnerSmall.Upper[0]));
+                            if (RatchetUseBrokerStopOrder)
+                            {
+                                SetStopLoss(c1Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                                SetStopLoss(c2Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                            }
+                            ExitLongLimit(1, ratchetCajeroTpPrice, "Exit_Ratchet_C1_Band175", c1Sig);
+                            Print(string.Format("{0} - [CASCADA_VEGA v{1} | MODO 2 CONTRATOS (C1 BANDA AZUL 1.75 + C2 BANDA 3.5)] Stop Broker: {2:F2} | TP C1 Banda 1.75 ({3:F2})",
+                                Time[0], STRATEGY_VERSION, ratchetCurrentStopPrice, ratchetCajeroTpPrice));
                         }
-                        SetProfitTarget(c1Sig, CalculationMode.Ticks, RatchetCajeroTargetTicks);
-                        Print(string.Format("{0} - [CASCADA_VEGA v{1} | MODO 2 CONTRATOS (CAJERO OCO + BANDA 3.5)] Stop Broker: {2:F2} | TP C1 (+{3}tk ~ {4:F2})",
-                            Time[0], STRATEGY_VERSION, ratchetCurrentStopPrice, RatchetCajeroTargetTicks, ratchetCajeroTpPrice));
+                        else
+                        {
+                            ratchetCajeroTpPrice = Instrument.MasterInstrument.RoundToTickSize(Close[0] + (RatchetCajeroTargetTicks * TickSize));
+                            if (RatchetUseBrokerStopOrder)
+                            {
+                                SetStopLoss(c1Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                                SetStopLoss(c2Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                            }
+                            SetProfitTarget(c1Sig, CalculationMode.Ticks, RatchetCajeroTargetTicks);
+                            Print(string.Format("{0} - [CASCADA_VEGA v{1} | MODO 2 CONTRATOS (CAJERO OCO + BANDA 3.5)] Stop Broker: {2:F2} | TP C1 (+{3}tk ~ {4:F2})",
+                                Time[0], STRATEGY_VERSION, ratchetCurrentStopPrice, RatchetCajeroTargetTicks, ratchetCajeroTpPrice));
+                        }
                         EnterLong(1, c1Sig);
                         EnterLong(1, c2Sig);
                     }
@@ -2370,9 +2613,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                     }
                     else
                     {
-                        // SL inicial fijo sobre el Swing High confirmado con tope de seguridad
+                        // SL inicial fijo sobre el Swing High confirmado (o detrás de Midline si v9.1 Zona Media está activo)
+                        double baseSl = ratchetInitialSlPrice;
+                        if (ratchetStartingZone == 1 && RatchetUseMidlineSlInMiddleZone)
+                            baseSl = Math.Min(baseSl, keltnerBig.Midline[0] + (3 * TickSize));
                         double maxSafeSl = Close[0] + (RatchetMaxSlTicks * TickSize);
-                        initialSlPrice = Math.Min(ratchetInitialSlPrice, maxSafeSl);
+                        initialSlPrice = Math.Min(baseSl, maxSafeSl);
                     }
                     Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SL INICIAL FIJADO SHORT] Zona: {6} | Entrada Short @ {1:F2} | SL en {2:F2} ({3:F1} ticks de riesgo | Tope máx {4}tk = -${5:F2} USD). Trailing Estructural por Techos de Cemento armado.",
                         Time[0], Close[0], initialSlPrice, (initialSlPrice - Close[0]) / TickSize, RatchetMaxSlTicks, (RatchetMaxSlTicks * TickSize * Instrument.MasterInstrument.PointValue * activeTradeContracts),
@@ -2409,27 +2655,54 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if (ratchetEntryQty == 1)
                     {
                         string c1Sig = signalName + "_C1";
-                        ratchetCajeroTpPrice = Instrument.MasterInstrument.RoundToTickSize(Close[0] - (RatchetCajeroTargetTicks * TickSize));
-                        if (RatchetUseBrokerStopOrder)
-                            SetStopLoss(c1Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
-                        SetProfitTarget(c1Sig, CalculationMode.Ticks, RatchetCajeroTargetTicks);
-                        Print(string.Format("{0} - [CASCADA_VEGA v{1} | MODO 1 CONTRATO (CAJERO SOLITARIO OCO)] Stop Broker: {2:F2} | Profit Target (-{3}tk ~ {4:F2})",
-                            Time[0], STRATEGY_VERSION, ratchetCurrentStopPrice, RatchetCajeroTargetTicks, ratchetCajeroTpPrice));
+                        if (RatchetC1TpAtBand175)
+                        {
+                            ratchetCajeroTpPrice = Math.Min(Close[0] - TickSize, Instrument.MasterInstrument.RoundToTickSize(keltnerSmall.Lower[0]));
+                            if (RatchetUseBrokerStopOrder)
+                                SetStopLoss(c1Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                            ExitShortLimit(1, ratchetCajeroTpPrice, "Exit_Ratchet_C1_Band175", c1Sig);
+                            Print(string.Format("{0} - [CASCADA_VEGA v{1} | MODO 1 CONTRATO (BANDA AZUL 1.75)] Stop Broker: {2:F2} | TP Banda 1.75 ({3:F2})",
+                                Time[0], STRATEGY_VERSION, ratchetCurrentStopPrice, ratchetCajeroTpPrice));
+                        }
+                        else
+                        {
+                            ratchetCajeroTpPrice = Instrument.MasterInstrument.RoundToTickSize(Close[0] - (RatchetCajeroTargetTicks * TickSize));
+                            if (RatchetUseBrokerStopOrder)
+                                SetStopLoss(c1Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                            SetProfitTarget(c1Sig, CalculationMode.Ticks, RatchetCajeroTargetTicks);
+                            Print(string.Format("{0} - [CASCADA_VEGA v{1} | MODO 1 CONTRATO (CAJERO SOLITARIO OCO)] Stop Broker: {2:F2} | Profit Target (-{3}tk ~ {4:F2})",
+                                Time[0], STRATEGY_VERSION, ratchetCurrentStopPrice, RatchetCajeroTargetTicks, ratchetCajeroTpPrice));
+                        }
                         EnterShort(1, c1Sig);
                     }
                     else if (ratchetEntryQty == 2)
                     {
                         string c1Sig = signalName + "_C1";
                         string c2Sig = signalName + "_C2";
-                        ratchetCajeroTpPrice = Instrument.MasterInstrument.RoundToTickSize(Close[0] - (RatchetCajeroTargetTicks * TickSize));
-                        if (RatchetUseBrokerStopOrder)
+                        if (RatchetC1TpAtBand175)
                         {
-                            SetStopLoss(c1Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
-                            SetStopLoss(c2Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                            ratchetCajeroTpPrice = Math.Min(Close[0] - TickSize, Instrument.MasterInstrument.RoundToTickSize(keltnerSmall.Lower[0]));
+                            if (RatchetUseBrokerStopOrder)
+                            {
+                                SetStopLoss(c1Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                                SetStopLoss(c2Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                            }
+                            ExitShortLimit(1, ratchetCajeroTpPrice, "Exit_Ratchet_C1_Band175", c1Sig);
+                            Print(string.Format("{0} - [CASCADA_VEGA v{1} | MODO 2 CONTRATOS (C1 BANDA AZUL 1.75 + C2 BANDA 3.5)] Stop Broker: {2:F2} | TP C1 Banda 1.75 ({3:F2})",
+                                Time[0], STRATEGY_VERSION, ratchetCurrentStopPrice, ratchetCajeroTpPrice));
                         }
-                        SetProfitTarget(c1Sig, CalculationMode.Ticks, RatchetCajeroTargetTicks);
-                        Print(string.Format("{0} - [CASCADA_VEGA v{1} | MODO 2 CONTRATOS (CAJERO OCO + BANDA 3.5)] Stop Broker: {2:F2} | TP C1 (-{3}tk ~ {4:F2})",
-                            Time[0], STRATEGY_VERSION, ratchetCurrentStopPrice, RatchetCajeroTargetTicks, ratchetCajeroTpPrice));
+                        else
+                        {
+                            ratchetCajeroTpPrice = Instrument.MasterInstrument.RoundToTickSize(Close[0] - (RatchetCajeroTargetTicks * TickSize));
+                            if (RatchetUseBrokerStopOrder)
+                            {
+                                SetStopLoss(c1Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                                SetStopLoss(c2Sig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                            }
+                            SetProfitTarget(c1Sig, CalculationMode.Ticks, RatchetCajeroTargetTicks);
+                            Print(string.Format("{0} - [CASCADA_VEGA v{1} | MODO 2 CONTRATOS (CAJERO OCO + BANDA 3.5)] Stop Broker: {2:F2} | TP C1 (-{3}tk ~ {4:F2})",
+                                Time[0], STRATEGY_VERSION, ratchetCurrentStopPrice, RatchetCajeroTargetTicks, ratchetCajeroTpPrice));
+                        }
                         EnterShort(1, c1Sig);
                         EnterShort(1, c2Sig);
                     }
@@ -2478,7 +2751,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
                 if (RatchetUseBrokerStopOrder)
                 {
-                    SetStopLoss(stopSig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                    if (ratchetEntryQty == 2 && !ratchetC1Exited)
+                    {
+                        SetStopLoss("Ratchet_Long_C1", CalculationMode.Price, ratchetCurrentStopPrice, false);
+                        SetStopLoss("Ratchet_Long_C2", CalculationMode.Price, ratchetCurrentStopPrice, false);
+                    }
+                    else
+                    {
+                        SetStopLoss(stopSig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                    }
                 }
             }
             else if (pos == MarketPosition.Short)
@@ -2494,7 +2775,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
                 if (RatchetUseBrokerStopOrder)
                 {
-                    SetStopLoss(stopSig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                    if (ratchetEntryQty == 2 && !ratchetC1Exited)
+                    {
+                        SetStopLoss("Ratchet_Short_C1", CalculationMode.Price, ratchetCurrentStopPrice, false);
+                        SetStopLoss("Ratchet_Short_C2", CalculationMode.Price, ratchetCurrentStopPrice, false);
+                    }
+                    else
+                    {
+                        SetStopLoss(stopSig, CalculationMode.Price, ratchetCurrentStopPrice, false);
+                    }
                 }
             }
             return false;
@@ -2531,15 +2820,62 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private bool SyncRatchetCajeroAndOrders(MarketPosition pos, double entryPrice, int currentQty, string signalName)
         {
+            string baseSig = (pos == MarketPosition.Long) ? "Ratchet_Long" : "Ratchet_Short";
+
+            // v9.1: Si C1 apunta a Banda Azul 1.75, mantiene el Limit móvil y activa BE Global opcional por MFE (+18tk)
+            if (RatchetC1TpAtBand175 && !ratchetC1Exited && (ratchetEntryQty == 1 || ratchetEntryQty == 2) && currentQty == ratchetEntryQty)
+            {
+                if (RatchetC1MfeBeEnabled && !ratchetGlobalBeActivated && currentQty >= 1)
+                {
+                    double mfeTicks = (pos == MarketPosition.Long)
+                        ? ((highestPriceSinceEntry - entryPrice) / TickSize)
+                        : ((entryPrice - lowestPriceSinceEntry) / TickSize);
+                    if (mfeTicks >= RatchetCajeroTargetTicks)
+                    {
+                        // Como C1 aún no ha cobrado ganancia realizada, el BE protector para los contratos abiertos va exacto al precio de entrada (0tk colchón)
+                        if (ActivateRatchetGlobalBreakEven(pos, entryPrice, 0.0, currentQty, signalName))
+                            return true;
+                    }
+                }
+
+                string c1Sig = baseSig + "_C1";
+                double targetBand = Instrument.MasterInstrument.RoundToTickSize(
+                    (pos == MarketPosition.Long) ? keltnerSmall.Upper[0] : keltnerSmall.Lower[0]);
+                ratchetCajeroTpPrice = targetBand;
+
+                if (pos == MarketPosition.Long)
+                {
+                    if (Close[0] >= targetBand)
+                    {
+                        ExitLong(1, "Exit_Ratchet_C1_Band175", c1Sig);
+                        return true;
+                    }
+                    ExitLongLimit(1, targetBand, "Exit_Ratchet_C1_Band175", c1Sig);
+                }
+                else
+                {
+                    if (Close[0] <= targetBand)
+                    {
+                        ExitShort(1, "Exit_Ratchet_C1_Band175", c1Sig);
+                        return true;
+                    }
+                    ExitShortLimit(1, targetBand, "Exit_Ratchet_C1_Band175", c1Sig);
+                }
+                return false;
+            }
+
             // En v9.0, el TP de El Cajero usa SetProfitTarget OCO nativo en la pierna _C1 (cero conflictos de órdenes Limit).
             // Aquí detectamos apenas C1 cobró su Target para activar de inmediato el Break-Even Global con Colchón sobre C2.
             if (!ratchetC1Exited && ratchetEntryQty == 2 && currentQty < ratchetEntryQty)
             {
                 ratchetC1Exited = true;
                 activeTradeContracts = currentQty;
-                PrintAndBuffer(string.Format("{0} - [CASCADA_VEGA v{1} | EL CAJERO COBRÓ C1 OCO] Profit Target +{2}tk ejecutado. Contrato restante C2: {3}.",
-                    Time[0], STRATEGY_VERSION, RatchetCajeroTargetTicks, currentQty));
-                if (ActivateRatchetGlobalBreakEven(pos, entryPrice, RatchetCajeroTargetTicks, currentQty, signalName))
+                double c1GainTicks = RatchetC1TpAtBand175
+                    ? Math.Max(RatchetCajeroTargetTicks, Math.Abs(((pos == MarketPosition.Long) ? High[0] : Low[0]) - entryPrice) / TickSize)
+                    : RatchetCajeroTargetTicks;
+                PrintAndBuffer(string.Format("{0} - [CASCADA_VEGA v{1} | EL CAJERO COBRÓ C1] +{2:F1}tk ejecutado. Contrato restante C2: {3}.",
+                    Time[0], STRATEGY_VERSION, c1GainTicks, currentQty));
+                if (ActivateRatchetGlobalBreakEven(pos, entryPrice, c1GainTicks, currentQty, signalName))
                     return true;
             }
             return false;
@@ -4051,6 +4387,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             ratchetCajeroTpPrice = 0.0;
             ratchetCurrentStopPrice = 0.0;
             ratchetGlobalBeActivated = false;
+            ratchetWait5LongArmed = false;
+            ratchetWait5ShortArmed = false;
 
             cascadaC1Achieved = false;
             cascadaC2Achieved = false;
@@ -4415,6 +4753,41 @@ namespace NinjaTrader.NinjaScript.Strategies
         #endregion
 
         #region Propiedades Expuestas en NinjaTrader UI
+        [NinjaScriptProperty]
+        [Display(Name = "1. Confirmación Velas Ratchet (V4/V5)", Description = "0 = Off (v9.0 base) | 1 = Últimas 2 velas (V3+V4) | 2 = Últimas 3 velas (V2+V3+V4) | 3 = Todas las 4 (V1..V4) | 4 = Esperar a Barra 5 (V4+V5).", GroupName = LAB_GROUP_NAME, Order = 1)]
+        public RatchetCandleConfirmModeEnum RatchetCandleConfirmMode { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "2. Permitir Zona Media (Hasta Banda 1.75)", Description = "false = v9.0 (exige cerrar antes de Línea Blanca) | true = permite entrar entre Línea Blanca y Banda Azul 1.75.", GroupName = LAB_GROUP_NAME, Order = 2)]
+        public bool RatchetAllowMiddleZone { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0.0, 90.0)]
+        [Display(Name = "3. Máx Persecución Override % (0 = v9.0)", Description = "0 = usa 47.5% de v9.0. >0 (ej. 65%) permite entrar más lejos del Swing cuando se habilita Zona Media o Barra 5.", GroupName = LAB_GROUP_NAME, Order = 3)]
+        public double RatchetMaxSeparationOverridePct { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0.0, 20.0)]
+        [Display(Name = "4. Bloquear Pegado Antes Midline (Ticks)", Description = "0 = apagado. >0 (ej. 4tk) rechaza entradas que cierran justo pegadas antes de chocar con Línea Blanca (#midline-cerca).", GroupName = LAB_GROUP_NAME, Order = 4)]
+        public double RatchetMinPreMidlineTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0.0, 60.0)]
+        [Display(Name = "5. Pista Mínima Libre a Banda 3.5 (Ticks)", Description = "0 = apagado. >0 (ej. 24tk) exige espacio libre mínimo hasta Upper/Lower 3.5 para cobrar C1 y C2.", GroupName = LAB_GROUP_NAME, Order = 5)]
+        public double RatchetMinRoomToBand35Ticks { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "6. SL en Midline si Entra en Zona Media", Description = "false = SL en Swing (v9.0). true = si cerró pasando Línea Blanca (Zona Media), ancla el SL en Midline ± 3 ticks.", GroupName = LAB_GROUP_NAME, Order = 6)]
+        public bool RatchetUseMidlineSlInMiddleZone { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "7. C1 TP en Banda Azul 1.75 (0 = +18tk v9.0)", Description = "false = +18 ticks fijo (v9.0). true = el Cajero C1 busca toque dinámico de Banda Azul 1.75 opuesta.", GroupName = LAB_GROUP_NAME, Order = 7)]
+        public bool RatchetC1TpAtBand175 { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "8. Proteger Ambos en BE al tocar +18tk", Description = "Solo aplica si C1 busca Banda Azul 1.75: al tocar +18 ticks de MFE sube el SL de ambos contratos a Break-Even.", GroupName = LAB_GROUP_NAME, Order = 8)]
+        public bool RatchetC1MfeBeEnabled { get; set; }
+
         [NinjaScriptProperty]
         [Display(Name = "Versión", GroupName = "01. Información", Order = 1)]
         [ReadOnly(true)]
@@ -5037,6 +5410,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                 { "RatchetGlobalBeEnabled", RatchetGlobalBeEnabled },
                 { "RatchetEarlySwingAbortEnabled", RatchetEarlySwingAbortEnabled },
                 { "RatchetAbortoCunaEnabled", RatchetAbortoCunaEnabled },
+                { "RatchetCandleConfirmMode", RatchetCandleConfirmMode.ToString() },
+                { "RatchetAllowMiddleZone", RatchetAllowMiddleZone },
+                { "RatchetMaxSeparationOverridePct", RatchetMaxSeparationOverridePct },
+                { "RatchetMinPreMidlineTicks", RatchetMinPreMidlineTicks },
+                { "RatchetMinRoomToBand35Ticks", RatchetMinRoomToBand35Ticks },
+                { "RatchetUseMidlineSlInMiddleZone", RatchetUseMidlineSlInMiddleZone },
+                { "RatchetC1TpAtBand175", RatchetC1TpAtBand175 },
+                { "RatchetC1MfeBeEnabled", RatchetC1MfeBeEnabled },
                 { "CascadaModoOperativo", CascadaModoOperativo.ToString() },
                 { "CascadaStartTime", CascadaStartTime },
                 { "CascadaSlopeTriggerThreshold", CascadaSlopeTriggerThreshold }
