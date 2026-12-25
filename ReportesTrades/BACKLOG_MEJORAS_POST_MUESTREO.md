@@ -151,3 +151,39 @@ Validación trimestral completa en `MES 12-26` (`09/15/2026 -> 12/11/2026`, `Tic
   - `DisplayName` limpio (`Dumbo v7.0`), panel superior **`00. Laboratorio / Switches A-B`** con los 7 switches agrupados (`MaxRelayTicket = 3`, `RelayLateCooldownBars = 5`, `FreezeCountersOutsideRth = false`, `EnableT1MfeLock = false`, `RelayMaxSlTicks = 0`, `T1MaxTemaSlope = 0.0`, `RequireT1TriggerCandleColor = false`).
   - `BUG-D1` corregido (`TP` identificado estrictamente por `ExitName`), sesión **`RTH`** y gatillo **`BandaAzul175`**.
 - **Siguiente paso:** Pasar `Tick610_DumboES v7.0` por Strategy Analyzer para confirmar paridad exacta (`+$2,124.10` en `MES 12-26`) y luego iniciar **Fase 2: `Tick610_CascadaVegaES`** en la próxima sesión.
+
+
+---
+
+## 6. Cierre Fase 2A — `Tick610_CascadaVegaES v10.0` (2026-12-25)
+
+### Matriz A/B en Strategy Analyzer (`MES 12-26`, `2026-09-15 -> 2026-12-11`, RTH, `$1.30`/lado)
+- **Base `v9.0` (`Off_BaseV90`, `UseTier1LunchCutoff = true`):** `71` campañas (`121` patas) | `54.9%` WR | PF `1.76` | `+$723.95` | MaxDD `-$256.15`
+- **Prueba 1A (`Last2Candles_V3V4`):** `43` campañas (`70` patas) | PF `1.43` | `+$236.50` | MaxDD `-$298.20` *(descartada: cortó 8 ganadores grandes donde V3 pausó)*
+- **Prueba 1B (`WaitBar5_V4V5` solo):** `29` campañas (`46` patas) | `55.2%` WR | PF `3.74` (`3.60` patas) | `+$687.70` | MaxDD `-$124.20`
+- **Prueba 1C (`+ AllowMiddleZone = true`, `MaxSep = 65%`):** `51` campañas (`86` patas) | PF `2.13` | `+$735.70` | MaxDD `-$153.10`
+- **Prueba 1D (`+ PreMidline = 4tk`, `RoomBand35 = 24tk`):** `41` campañas (`68` patas) | PF `2.74` | `+$785.35` | MaxDD `-$169.85`
+- **Prueba 1E (`+ SL en Midline = true`):** `41` campañas (`69` patas) | PF `2.22` | `+$621.55` *(descartada: mató retests válidos del Swing)*
+- **Prueba 2A (`+ C1 TP Banda Azul 1.75`, `MfeBE = false`):** `40` campañas (`67` patas) | `52.5%` WR | PF `3.72` | `+$1,096.65` | MaxDD `-$156.10`
+- **Prueba 2B (`+ MfeBE = true`):** `40` campañas (`67` patas) | PF `3.55` | `+$969.15` *(descartada: ahogó corredores en BE)*
+- **Prueba 2C (`RoomBand35 = 20tk`):** `43` campañas (`72` patas) | `53.5%` WR | PF `3.69` | `+$1,151.40` | MaxDD `-$145.45`
+- **Ganadora Oficial `v10.0` (`2C + AbortoCuna = false`):** **`40` campañas (`68` patas) | `65.0%` WR (`66.2%` patas) | PF `4.93` (`4.69` patas) | `+$1,447.85` | MaxDD `-$110.35`**
+
+### Validación Completa de Trimestre (`2026-09-15 -> 2026-12-24`: `MES 12-26` + `MES 03-27`)
+- **`Tick610_CascadaVegaES v10.0` (`MES 03-27` `12/14 -> 12/24`):** `-$156.80` (vs Base `v9.0` `-$69.65`)
+- **Combinado `CascadaVega v10.0` (`09/15 -> 12/24`):** **`46` campañas (`79` patas) | `60.9%` WR (`60.8%` patas) | PF `3.12` (`3.04` patas) | `+$1,291.05` | MaxDD `-$156.80`** (vs Base `v9.0` `+$654.30`, PF `1.57`, MaxDD `-$256.15`)
+- **Portafolio Combinado (`Dumbo v7.0` 1 MES `+$2,340.65` + `CascadaVega v10.0` 2 MES `+$1,291.05`):** **`+$3,631.70` USD netos**
+
+### Cambios Sellados en `Tick610_CascadaVegaES.cs` (`v10.0`)
+- `STRATEGY_VERSION = "10.0"`, `RATCHET_GROUP_NAME = "06. As 3: Ratchet v10.0"`, etiquetas UI, botón WPF, Journal Exporter y logs `[CASCADA_VEGA v10.0 | ...]` actualizados.
+- Defaults oficiales en `SetDefaults`:
+  - `RatchetCandleConfirmMode = WaitBar5_V4V5`
+  - `RatchetAllowMiddleZone = true`
+  - `RatchetMaxSeparationOverridePct = 65.0`
+  - `RatchetMinPreMidlineTicks = 4.0`
+  - `RatchetMinRoomToBand35Ticks = 20.0`
+  - `RatchetUseMidlineSlInMiddleZone = false`
+  - `RatchetC1TpAtBand175 = true`
+  - `RatchetC1MfeBeEnabled = false`
+  - `RatchetAbortoCunaEnabled = false` (movido a `00. Laboratorio / Switches A-B` orden `9` para paridad visual de switches)
+- **Siguiente sesión (Fase 2B):** Repotencialización **`PROPUESTA-C7`** (Extremo a Extremo del Canal Grande `3.5` -> `3.5` opuesta).

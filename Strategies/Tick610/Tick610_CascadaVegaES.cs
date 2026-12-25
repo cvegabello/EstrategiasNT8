@@ -25,7 +25,7 @@ using NinjaTrader.NinjaScript.DrawingTools;
 // =========================================================================================================
 // ESTRATEGIA: Tick610_CascadaVegaES - "Cascada Vega ES/MES"
 // Desarrollado con Mentoría Cuantitativa Institucional para Gráficas de 610 Ticks en Futuros ES / MES.
-// VERSIÓN: 9.1 - Cascada Vega ES/MES [v9.0 + Laboratorio A/B: Velas V3/V4/V5, Línea Blanca Midline, Pista Libre y TP C1 Banda Azul]
+// VERSIÓN: 10.0 - Cascada Vega ES/MES [v10.0 Oficial: Confirmación Barra 5 (V4+V5), Zona Media + Pista Libre, TP C1 Banda Azul 1.75 y Sin Aborto en Cuna]
 //
 // LOS ASES ACTIVOS:
 //   1. As 4: [Cascada]   - El Tren Bala Institucional con Entrada Rápida Pura
@@ -60,9 +60,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         #region Variables y Enumeraciones
 
         // === CONSTANTES GLOBALES DE VERSIÓN Y ARQUITECTURA ===
-        public const string STRATEGY_VERSION = "9.1";
+        public const string STRATEGY_VERSION = "10.0";
         public const string LAB_GROUP_NAME   = "00. Laboratorio / Switches A-B";
-        public const string RATCHET_GROUP_NAME = "06. As 3: Ratchet v9.0";
+        public const string RATCHET_GROUP_NAME = "06. As 3: Ratchet v10.0";
 
         // Etiqueta limpia en el panel de la gráfica (oculta la fila gigante de parámetros y URLs de NT8)
         public override string DisplayName
@@ -70,10 +70,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             get { return (State == State.SetDefaults || ChartControl == null) ? Name : string.Format("CascadaVega v{0}", STRATEGY_VERSION); }
         }
 
-        // === ENUMERACIÓN DE CONFIRMACIÓN DE VELAS EN RATCHET (v9.1) ===
+        // === ENUMERACIÓN DE CONFIRMACIÓN DE VELAS EN RATCHET (v10.0) ===
         public enum RatchetCandleConfirmModeEnum
         {
-            [Description("0. Off (v9.0 Base)")]
+            [Description("0. Off (Sin filtro de velas)")]
             Off_BaseV90,
 
             [Description("1. Últimas 2 velas cerradas a favor (V3 + V4)")]
@@ -285,12 +285,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // Propiedades Generales
                 Version                                     = string.Format("{0} (MES / ES) - Cascada Vega", STRATEGY_VERSION);
 
-                // Horario RTH estricto (Nueva York EST - 09:35 AM por defecto con control manual v8.1)
+                // Horario RTH estricto (Nueva York EST - 09:35 AM por defecto con control manual v10.0)
                 StartTime                                   = 93500;  // 09:35 AM EST (Habilitado desde apertura temprana; inicia pausado para decisión manual)
                 StopEntriesTime                             = 154500; // 03:45 PM EST (Bloqueo de nuevas entradas)
                 ForceCloseTime                              = 160000; // 04:00 PM EST (Liquidación obligatoria)
 
-                // Gestión de Contratos del Escuadrón (v9.0: 2 contratos por defecto: Cajero C1 + Banda 3.5 C2)
+                // Gestión de Contratos del Escuadrón (v10.0: 2 contratos por defecto: Cajero C1 + Banda 3.5 C2)
                 Contracts                                   = 2;      // 1 = Cajero Solitario | 2 = Cajero + Banda 3.5 | 3 = Escuadrón Completo (Cajero + 3.5 + Astronauta)
 
                 // Parámetros de Indicadores
@@ -320,53 +320,53 @@ namespace NinjaTrader.NinjaScript.Strategies
                 SobbChokeThresholdTicks                     = 30;     // Escalón 3: +30 ticks ($375 ES / $37.50 MES) - Activa Modo Ahogo
                 SobbChokeTicks                              = 8;      // Distancia ceñida pegada al High/Low para el trailing del Runner
 
-                // Parámetros del As 3: Ratchet v8.1 (Swing Surfer de Expansión Porcentual Multicontrato)
-                RatchetEnabled                              = true;   // Activar As 3 Ratchet v8.1
+                // Parámetros del As 3: Ratchet v10.0 (Swing Surfer de Expansión Porcentual Multicontrato)
+                RatchetEnabled                              = true;   // Activar As 3 Ratchet v10.0
                 RatchetShortsEnabled                        = true;   // Activar Ratchet en Cortos
                 RatchetSwingStrength                        = 4;      // Fuerza de barras del Swing (4 por defecto)
                 RatchetSlOffsetTicks                        = 2;      // Offset de SL en ticks debajo de Swing Low / sobre Swing High (2 ticks por defecto)
                 RatchetMaxSlTicks                           = 24;     // Tope máximo de seguridad inicial para Ratchet (24 ticks = 6 pts = $300 ES / $30 MES)
-                RatchetChokeOutsideTicks                    = 12;     // Ticks por fuera de Banda Grande 3.5 para activar Fase 4 Choke Parabólico (12 ticks v8.1)
+                RatchetChokeOutsideTicks                    = 12;     // Ticks por fuera de Banda Grande 3.5 para activar Fase 4 Choke Parabólico (12 ticks v10.0)
                 RatchetChicleTicks                          = 4;      // Trailing ceñido del Chicle Parabólico en Fase 4 (4 ticks del extremo)
-                RatchetC2UpperBigOffsetTicks                = 0;      // Offset en ticks sobre Banda 3.5 para liquidar Contrato 2 (0 ticks = toque exacto Banda 3.5 v8.1)
-                RatchetMinLowSeparationTicks                = 6;      // Separación mínima en ticks entre la vela 4 y el Swing (6 ticks = 1.5 pts v8.1)
-                RatchetMaxSeparationPercent                 = 47.5;   // Filtro Anti-Persecución Porcentual: máx 47.5% del ancho total del canal (v8.1)
-                RatchetHealthCheckEnabled                   = true;   // Activar Chequeo de Salud / Salida por Asfixia (activo por defecto v8.3)
+                RatchetC2UpperBigOffsetTicks                = 0;      // Offset en ticks sobre Banda 3.5 para liquidar Contrato 2 (0 ticks = toque exacto Banda 3.5 v10.0)
+                RatchetMinLowSeparationTicks                = 6;      // Separación mínima en ticks entre la vela 4 y el Swing (6 ticks = 1.5 pts v10.0)
+                RatchetMaxSeparationPercent                 = 47.5;   // Filtro Anti-Persecución Porcentual base: máx 47.5% del ancho total del canal (override 65% en Zona Media/Barra 5 v10.0)
+                RatchetHealthCheckEnabled                   = true;   // Activar Chequeo de Salud / Salida por Asfixia (activo por defecto v10.0)
                 RatchetHealthCheckBars                      = 10;     // Barras en la posición para evaluar Chequeo de Salud (10 barras por defecto)
                 RatchetHealthCheckMaxPnlTicks               = 4;      // Ganancia máxima en ticks para considerar estancamiento (4 ticks = 1 pt por defecto)
                 RatchetLossCooldownBars                     = 40;     // Barras de enfriamiento obligatorio tras Stop Loss o Aborto (40 barras por defecto)
-                RatchetEarlySwingAbortEnabled               = true;   // Activar Aborto Temprano por Swing Prematuro (v8.1)
-                RatchetEarlySwingMaxBars                    = 10;     // Ventana de barras tras la entrada para evaluar Swing Prematuro (10 barras de respiro v8.1)
-                RatchetEarlySwingConfirmTicks               = 0;      // Margen de tolerancia en ticks para confirmar quiebre de Swing (0 ticks por defecto v8.1)
-                RatchetAbortoCunaEnabled                    = true;   // Activar Freno de Emergencia: Aborto en Cuna Anti-Muerte Súbita (v8.3)
-                RatchetCunaMaxBars                          = 4;      // Ventana máxima de barras para evaluar muerte en la cuna (2 a 4 barras v8.3)
-                RatchetMinSwingDepthPercent                 = 15.0;   // Filtro A: Penetración mínima del 15% del espesor de Zona 1 adentrado desde Banda 1.75 (v8.1)
-                RatchetEmaMinSeparationPercent              = 5.0;    // Filtro B1: Separación mínima de EMA 200 de al menos 5% del canal fuera de Banda 1.75 (v8.1)
-                RatchetEmaMinSlopeThreshold                 = 0.01;   // Filtro B2: Umbral mínimo de pendiente normalizada LinReg/ATR de EMA 200 (>= +0.01 Long, <= -0.01 Short v9.0)
-                RatchetMinTemaSlope                         = 0.67;   // Filtro Inercia TEMA 9: Pendiente mínima de 0.67 pts/barra desde el Swing para autorizar disparo (v8.3)
-                RatchetStrictPeldanoEnabled                 = false;  // Peldaño Estricto en Vela 4: False por defecto = Solo quiebre direccional, permitiendo mechas contrarias (v8.3)
-                RatchetRequireOriginZoneOnly                = true;   // Filtro Mayorista / Solo Descuento: True = Prohíbe compras sobre Midline y ventas bajo Midline (v8.3)
-                RatchetCajeroTargetTicks                    = 18;     // v9.0: Meta de cobro Limit para El Cajero en modos 1 y 2 contratos (18 ticks = +$22.50 USD MES / +$225 ES)
-                RatchetGlobalBeEnabled                      = true;   // v9.0: Activar Break-Even Global con Colchón para C2/C3 apenas cobre C1
-                RatchetBeCommissionBufferTicks              = 3;      // v9.0: Ticks reservados de C1 para comisiones al calcular BE Global (3 ticks = $3.75 USD MES)
-                RatchetBeMaxCushionTicks                    = 10;     // v9.0: Colchón máximo de respiro detrás de la entrada en BE Global (10 ticks)
-                RatchetUseBrokerStopOrder                   = true;   // v9.0: Colocar Stop Loss físico real en el broker (SetStopLoss) para evitar deslizamientos OnBarClose
+                RatchetEarlySwingAbortEnabled               = true;   // Activar Aborto Temprano por Swing Prematuro (v10.0)
+                RatchetEarlySwingMaxBars                    = 10;     // Ventana de barras tras la entrada para evaluar Swing Prematuro (10 barras de respiro v10.0)
+                RatchetEarlySwingConfirmTicks               = 0;      // Margen de tolerancia en ticks para confirmar quiebre de Swing (0 ticks por defecto v10.0)
+                RatchetAbortoCunaEnabled                    = false;  // Freno de Emergencia Aborto en Cuna (false en v10.0 oficial: evita cortar retests válidos del Swing)
+                RatchetCunaMaxBars                          = 4;      // Ventana máxima de barras para evaluar muerte en la cuna (2 a 4 barras v10.0)
+                RatchetMinSwingDepthPercent                 = 15.0;   // Filtro A: Penetración mínima del 15% del espesor de Zona 1 adentrado desde Banda 1.75 (v10.0)
+                RatchetEmaMinSeparationPercent              = 5.0;    // Filtro B1: Separación mínima de EMA 200 de al menos 5% del canal fuera de Banda 1.75 (v10.0)
+                RatchetEmaMinSlopeThreshold                 = 0.01;   // Filtro B2: Umbral mínimo de pendiente normalizada LinReg/ATR de EMA 200 (>= +0.01 Long, <= -0.01 Short v10.0)
+                RatchetMinTemaSlope                         = 0.67;   // Filtro Inercia TEMA 9: Pendiente mínima de 0.67 pts/barra desde el Swing para autorizar disparo (v10.0)
+                RatchetStrictPeldanoEnabled                 = false;  // Peldaño Estricto en Vela 4: False por defecto = Solo quiebre direccional, permitiendo mechas contrarias (v10.0)
+                RatchetRequireOriginZoneOnly                = true;   // Filtro Mayorista / Solo Descuento: True = Prohíbe compras sobre Midline y ventas bajo Midline (v10.0)
+                RatchetCajeroTargetTicks                    = 18;     // v10.0: Meta de cobro Limit fallback para El Cajero en modos 1 y 2 contratos (18 ticks = +$22.50 USD MES)
+                RatchetGlobalBeEnabled                      = true;   // v10.0: Activar Break-Even Global con Colchón para C2/C3 apenas cobre C1
+                RatchetBeCommissionBufferTicks              = 3;      // v10.0: Ticks reservados de C1 para comisiones al calcular BE Global (3 ticks = $3.75 USD MES)
+                RatchetBeMaxCushionTicks                    = 10;     // v10.0: Colchón máximo de respiro detrás de la entrada en BE Global (10 ticks)
+                RatchetUseBrokerStopOrder                   = true;   // v10.0: Colocar Stop Loss físico real en el broker (SetStopLoss) para evitar deslizamientos OnBarClose
 
-                // 00. Laboratorio / Switches A-B (v9.1 — Todos en Off/false/0 por defecto = paridad exacta con v9.0)
-                RatchetCandleConfirmMode                    = RatchetCandleConfirmModeEnum.Off_BaseV90;
-                RatchetAllowMiddleZone                      = false;
-                RatchetMaxSeparationOverridePct             = 0.0;
-                RatchetMinPreMidlineTicks                   = 0.0;
-                RatchetMinRoomToBand35Ticks                 = 0.0;
+                // 00. Laboratorio / Switches A-B (v10.0 Oficial — Configuración Ganadora Validada en Strategy Analyzer)
+                RatchetCandleConfirmMode                    = RatchetCandleConfirmModeEnum.WaitBar5_V4V5;
+                RatchetAllowMiddleZone                      = true;
+                RatchetMaxSeparationOverridePct             = 65.0;
+                RatchetMinPreMidlineTicks                   = 4.0;
+                RatchetMinRoomToBand35Ticks                 = 20.0;
                 RatchetUseMidlineSlInMiddleZone             = false;
-                RatchetC1TpAtBand175                        = false;
+                RatchetC1TpAtBand175                        = true;
                 RatchetC1MfeBeEnabled                       = false;
 
                 // Parámetros del As 4: Cascada (Cazador de Rápidos por Pendiente Normalizada + Candado Suelo $50)
-                CascadaEnabled                              = true;   // Activar As 4 Cascada Surfer (v8.1)
-                CascadaModoOperativo                        = CascadaModoEnum.SoloApertura; // Modo: SoloApertura (Francotirador 10:00-10:10 AM) o TodoElDia (v8.1)
-                CascadaVentanaMinutos                       = 10;     // Ventana en minutos para modo SoloApertura (10 min por defecto: 10:00 a 10:10 AM v8.1)
-                CascadaMaxTradesApertura                    = 1;      // Máximo número de disparos en ventana de apertura (1 trade por defecto v8.1)
+                CascadaEnabled                              = true;   // Activar As 4 Cascada Surfer (v10.0)
+                CascadaModoOperativo                        = CascadaModoEnum.SoloApertura; // Modo: SoloApertura (Francotirador 10:00-10:10 AM) o TodoElDia (v10.0)
+                CascadaVentanaMinutos                       = 10;     // Ventana en minutos para modo SoloApertura (10 min por defecto: 10:00 a 10:10 AM v10.0)
+                CascadaMaxTradesApertura                    = 1;      // Máximo número de disparos en ventana de apertura (1 trade por defecto v10.0)
                 CascadaStartTime                            = 100000; // 10:00 AM EST - Sincronizado con apertura institucional 10:00 AM
                 CascadaFirstEntryContracts                  = 1;      // Modo exploratorio (1 contrato)
                 CascadaMinBars                              = 25;     // 25 barras consecutivas requeridas (compatibilidad)
@@ -381,11 +381,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 CascadaTp1Ticks                             = 8;      // (Compatibilidad NT8)
                 CascadaTp2Ticks                             = 16;     // (Compatibilidad NT8)
                 CascadaChokeTicks                           = 8;      // (Compatibilidad NT8)
-                CascadaSlopeThreshold                       = 0.16;   // Umbral base de arranque de pendiente (0.1600 v8.1)
-                CascadaSlopeTriggerThreshold                = 0.17;   // MEJORA 1: Umbral de gatillo barra >= 2 (0.1700 institucional v8.1)
+                CascadaSlopeThreshold                       = 0.16;   // Umbral base de arranque de pendiente (0.1600 v10.0)
+                CascadaSlopeTriggerThreshold                = 0.17;   // MEJORA 1: Umbral de gatillo barra >= 2 (0.1700 institucional v10.0)
                 CascadaFiltroMacroEstricto                  = false;  // Check desactivado por defecto (Modo Dinámico: Precio vs EMA200 y Midline)
                 CascadaOutsideThresholdTicks                = 8;      // Margen de ticks fuera de Banda 3.5 (>= 8 ticks activa SL Oxígeno en Sobreextensión; < 8 ticks tratada como adentro con SL Línea Media)
-                CascadaMaxOutsideTicks                      = 27;     // MEJORA 2: Techo Máximo Exterior (<= 27 ticks fuera de Banda 3.5; más allá se cancela v8.3)
+                CascadaMaxOutsideTicks                      = 27;     // MEJORA 2: Techo Máximo Exterior (<= 27 ticks fuera de Banda 3.5; más allá se cancela v10.0)
                 CascadaOutsideSlTicks                       = 12;     // Oxígeno de Stop Loss para tiros en sobreextensión exterior (12 ticks = 3.0 pts = -$15 MES / -$150 ES)
                 CascadaExitOnCloseOnly                      = true;   // Salida estricta por cierre de vela Close[0] en Banda 1.75 (ignora mechas de absorción/rechazo intra-vela)
                 CascadaBandOffsetTicks                      = 0;      // Respiro en ticks más allá de la Banda 1.75 (0 ticks por defecto con cierre de vela Close[0])
@@ -1217,7 +1217,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 sobbArmedLong = true;
                 sobbHasFloatedLong = false;
                 sobbFloatingBarsCountLong = 0;
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - LARGO ARMADO] TEMA 9 ({1:F2}) cruzó hacia afuera de Upper 3.5 ({2:F2}). Espera de {3} barras consecutivas afuera con rompimiento alcista.",
+                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - LARGO ARMADO] TEMA 9 ({1:F2}) cruzó hacia afuera de Upper 3.5 ({2:F2}). Espera de {3} barras consecutivas afuera con rompimiento alcista.",
                     Time[0], tema9[0], upperBig, SobbRequiredFloatingBars));
             }
             else if (tema9[0] <= upperBig)
@@ -1227,7 +1227,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     sobbArmedLong = false;
                     sobbHasFloatedLong = false;
                     sobbFloatingBarsCountLong = 0;
-                    Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - LARGO DESARMADO] TEMA 9 ({1:F2}) regresó dentro del canal sin haber disparado. Espera cancelada.",
+                    Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - LARGO DESARMADO] TEMA 9 ({1:F2}) regresó dentro del canal sin haber disparado. Espera cancelada.",
                         Time[0], tema9[0]));
                 }
             }
@@ -1249,7 +1249,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         sobbArmedLong = false;
                         sobbHasFloatedLong = false;
                         sobbFloatingBarsCountLong = 0;
-                        Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - ¡PAILAS MI PEZ!] Largo descartado: Vela flotando #{1} afuera pero EMA 200 ({2:F2}) fuera de Zona 3 ([{3:F2}, {4:F2}]). ¡Apague y vámonos!",
+                        Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - ¡PAILAS MI PEZ!] Largo descartado: Vela flotando #{1} afuera pero EMA 200 ({2:F2}) fuera de Zona 3 ([{3:F2}, {4:F2}]). ¡Apague y vámonos!",
                             Time[0], sobbFloatingBarsCountLong, ema200[0], lowerSmall, midline));
                     }
                     // REGLA DE ORO v9.0: Evaluación de Barras Consecutivas y Rompimiento de Techo (Higher High)
@@ -1265,18 +1265,18 @@ namespace NinjaTrader.NinjaScript.Strategies
                             sobbHasFloatedLong = false;
                             sobbFloatingBarsCountLong = 0;
                             ExecuteAceEntry(AceType.As2_SOBB, MarketPosition.Long, "SOBB_Long");
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - ¡PUM, ADIÓS! QUÉ GROSERÍA DE TRADE] ¡Largo disparado @ ~{1:F2}! {2} barras consecutivas afuera con High ({3:F2}) > High[1] ({4:F2}) | Pendiente Mid: +{5:F2}, Upper: +{6:F2} (Mínimo SOBB: +{7:F2}) | ATR: {8:F2} pts.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - ¡PUM, ADIÓS! QUÉ GROSERÍA DE TRADE] ¡Largo disparado @ ~{1:F2}! {2} barras consecutivas afuera con High ({3:F2}) > High[1] ({4:F2}) | Pendiente Mid: +{5:F2}, Upper: +{6:F2} (Mínimo SOBB: +{7:F2}) | ATR: {8:F2} pts.",
                                 Time[0], Close[0], sobbFloatingBarsCountLong, High[0], High[1], normMidSlope, normUpperSlope, SobbSlopeThreshold, atr14 != null ? atr14[0] : 0.0));
                             return;
                         }
                         else if (!rompioTechoAnterior)
                         {
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - LARGO FRENADO] Barra #{1} afuera pero techo High ({2:F2}) no superó High[1] ({3:F2}). Esperando impulso en siguiente barra...",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - LARGO FRENADO] Barra #{1} afuera pero techo High ({2:F2}) no superó High[1] ({3:F2}). Esperando impulso en siguiente barra...",
                                 Time[0], sobbFloatingBarsCountLong, High[0], High[1]));
                         }
                         else
                         {
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - ¡PAILAS MI PEZ!] Largo en espera de pendiente: Midline en +{1:F2}, Upper en +{2:F2} vs Umbral SOBB requerido: +{3:F2} | ATR: {4:F2} pts. Mercado plano/ruido, ¡no arriesgamos!",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - ¡PAILAS MI PEZ!] Largo en espera de pendiente: Midline en +{1:F2}, Upper en +{2:F2} vs Umbral SOBB requerido: +{3:F2} | ATR: {4:F2} pts. Mercado plano/ruido, ¡no arriesgamos!",
                                 Time[0], normMidSlope, normUpperSlope, SobbSlopeThreshold, atr14 != null ? atr14[0] : 0.0));
                         }
                     }
@@ -1286,13 +1286,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                         sobbArmedLong = false;
                         sobbHasFloatedLong = false;
                         sobbFloatingBarsCountLong = 0;
-                        Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - ¡PAILAS!] Pasaron {1} barras afuera sin rompimiento alcista con pendiente. Setup cancelado.",
+                        Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - ¡PAILAS!] Pasaron {1} barras afuera sin rompimiento alcista con pendiente. Setup cancelado.",
                             Time[0], SobbMaxFloatingBarsWindow));
                     }
                     else
                     {
                         // Barra 1 afuera: guardando posición y esperando barra 2
-                        Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - BARRA 1 AFUERA] Primera vela 100% afuera (Low {1:F2} > Upper {2:F2}). Esperando Barra 2 consecutiva...",
+                        Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - BARRA 1 AFUERA] Primera vela 100% afuera (Low {1:F2} > Upper {2:F2}). Esperando Barra 2 consecutiva...",
                             Time[0], Low[0], upperBig));
                     }
                 }
@@ -1304,7 +1304,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         sobbArmedLong = false;
                         sobbHasFloatedLong = false;
                         sobbFloatingBarsCountLong = 0;
-                        Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - LARGO DESARMADO POR REPLIEGUE] El precio regresó adentro de Upper 3.5 ({1:F2}) tras {2} barra(s) afuera. ¡Pailas! Setup cancelado.",
+                        Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - LARGO DESARMADO POR REPLIEGUE] El precio regresó adentro de Upper 3.5 ({1:F2}) tras {2} barra(s) afuera. ¡Pailas! Setup cancelado.",
                             Time[0], upperBig, sobbFloatingBarsCountLong));
                     }
                 }
@@ -1328,7 +1328,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 sobbArmedShort = true;
                 sobbHasFloatedShort = false;
                 sobbFloatingBarsCountShort = 0;
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - CORTO ARMADO] TEMA 9 ({1:F2}) cruzó hacia afuera de Lower 3.5 ({2:F2}). Espera de {3} barras consecutivas afuera con rompimiento bajista.",
+                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - CORTO ARMADO] TEMA 9 ({1:F2}) cruzó hacia afuera de Lower 3.5 ({2:F2}). Espera de {3} barras consecutivas afuera con rompimiento bajista.",
                     Time[0], tema9[0], lowerBig, SobbRequiredFloatingBars));
             }
             else if (tema9[0] >= lowerBig)
@@ -1338,7 +1338,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     sobbArmedShort = false;
                     sobbHasFloatedShort = false;
                     sobbFloatingBarsCountShort = 0;
-                    Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - CORTO DESARMADO] TEMA 9 ({1:F2}) regresó dentro del canal sin haber disparado. Espera cancelada.",
+                    Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - CORTO DESARMADO] TEMA 9 ({1:F2}) regresó dentro del canal sin haber disparado. Espera cancelada.",
                         Time[0], tema9[0]));
                 }
             }
@@ -1360,7 +1360,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         sobbArmedShort = false;
                         sobbHasFloatedShort = false;
                         sobbFloatingBarsCountShort = 0;
-                        Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - ¡PAILAS MI PEZ!] Corto descartado: Vela flotando #{1} afuera pero EMA 200 ({2:F2}) fuera de Zona 3 ([{3:F2}, {4:F2}]). ¡Apague y vámonos!",
+                        Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - ¡PAILAS MI PEZ!] Corto descartado: Vela flotando #{1} afuera pero EMA 200 ({2:F2}) fuera de Zona 3 ([{3:F2}, {4:F2}]). ¡Apague y vámonos!",
                             Time[0], sobbFloatingBarsCountShort, ema200[0], midline, upperSmall));
                     }
                     // REGLA DE ORO v9.0: Evaluación de Barras Consecutivas y Rompimiento de Suelo (Lower Low)
@@ -1376,18 +1376,18 @@ namespace NinjaTrader.NinjaScript.Strategies
                             sobbHasFloatedShort = false;
                             sobbFloatingBarsCountShort = 0;
                             ExecuteAceEntry(AceType.As2_SOBB, MarketPosition.Short, "SOBB_Short");
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - ¡PUM, ADIÓS! QUÉ GROSERÍA DE TRADE] ¡Corto disparado @ ~{1:F2}! {2} barras consecutivas afuera con Low ({3:F2}) < Low[1] ({4:F2}) | Pendiente Mid: {5:F2}, Lower: {6:F2} (Mínimo SOBB: -{7:F2}) | ATR: {8:F2} pts.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - ¡PUM, ADIÓS! QUÉ GROSERÍA DE TRADE] ¡Corto disparado @ ~{1:F2}! {2} barras consecutivas afuera con Low ({3:F2}) < Low[1] ({4:F2}) | Pendiente Mid: {5:F2}, Lower: {6:F2} (Mínimo SOBB: -{7:F2}) | ATR: {8:F2} pts.",
                                 Time[0], Close[0], sobbFloatingBarsCountShort, Low[0], Low[1], normMidSlope, normLowerSlope, SobbSlopeThreshold, atr14 != null ? atr14[0] : 0.0));
                             return;
                         }
                         else if (!rompioSueloAnterior)
                         {
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - CORTO FRENADO] Barra #{1} afuera pero suelo Low ({2:F2}) no perforó Low[1] ({3:F2}). Esperando impulso en siguiente barra...",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - CORTO FRENADO] Barra #{1} afuera pero suelo Low ({2:F2}) no perforó Low[1] ({3:F2}). Esperando impulso en siguiente barra...",
                                 Time[0], sobbFloatingBarsCountShort, Low[0], Low[1]));
                         }
                         else
                         {
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - ¡PAILAS MI PEZ!] Corto en espera de pendiente: Midline en {1:F2}, Lower en {2:F2} vs Umbral SOBB requerido: -{3:F2} | ATR: {4:F2} pts. Mercado plano/ruido, ¡no arriesgamos!",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - ¡PAILAS MI PEZ!] Corto en espera de pendiente: Midline en {1:F2}, Lower en {2:F2} vs Umbral SOBB requerido: -{3:F2} | ATR: {4:F2} pts. Mercado plano/ruido, ¡no arriesgamos!",
                                 Time[0], normMidSlope, normLowerSlope, SobbSlopeThreshold, atr14 != null ? atr14[0] : 0.0));
                         }
                     }
@@ -1397,13 +1397,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                         sobbArmedShort = false;
                         sobbHasFloatedShort = false;
                         sobbFloatingBarsCountShort = 0;
-                        Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - ¡PAILAS!] Pasaron {1} barras afuera sin rompimiento bajista con pendiente. Setup cancelado.",
+                        Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - ¡PAILAS!] Pasaron {1} barras afuera sin rompimiento bajista con pendiente. Setup cancelado.",
                             Time[0], SobbMaxFloatingBarsWindow));
                     }
                     else
                     {
                         // Barra 1 afuera: guardando posición y esperando barra 2
-                        Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - BARRA 1 AFUERA] Primera vela 100% afuera (High {1:F2} < Lower {2:F2}). Esperando Barra 2 consecutiva...",
+                        Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - BARRA 1 AFUERA] Primera vela 100% afuera (High {1:F2} < Lower {2:F2}). Esperando Barra 2 consecutiva...",
                             Time[0], High[0], lowerBig));
                     }
                 }
@@ -1415,7 +1415,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         sobbArmedShort = false;
                         sobbHasFloatedShort = false;
                         sobbFloatingBarsCountShort = 0;
-                        Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - CORTO DESARMADO POR REPLIEGUE] El precio regresó adentro de Lower 3.5 ({1:F2}) tras {2} barra(s) afuera. ¡Pailas! Setup cancelado.",
+                        Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - CORTO DESARMADO POR REPLIEGUE] El precio regresó adentro de Lower 3.5 ({1:F2}) tras {2} barra(s) afuera. ¡Pailas! Setup cancelado.",
                             Time[0], lowerBig, sobbFloatingBarsCountShort));
                     }
                 }
@@ -1609,7 +1609,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         ? string.Format("Separación EMA200 insuficiente ({0:F3}% < {1:F1}% mín [{2:F2} pts]). Mercado en compresión/picadillo.", emaSeparationPercent, RatchetEmaMinSeparationPercent, requiredEmaDist)
                         : string.Format("Pendiente EMA200 plana/débil ({0:+0.0000;-0.0000;0.0000} < {1:F2} mín). Sin inercia macro alcista.", normSlopeEma200, RatchetEmaMinSlopeThreshold));
 
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: {1}\n>>> RADIOGRAFÍA: {2}",
+                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: {1}\n>>> RADIOGRAFÍA: {2}",
                     Time[0], motivoMacro, radiografiaLog));
                 return;
             }
@@ -1617,7 +1617,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // 2. FILTRO DE ZONA BAJA (DESCUENTO PROFUNDO EN ZONA 1 v8.3 Porcentual Dinámico):
             if (swingDepthPercent < RatchetMinSwingDepthPercent)
             {
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Profundidad en Zona 1 insuficiente ({1:F3}% < {2:F1}% mín). Pivote tibio pegado a Zona 2.\n>>> RADIOGRAFÍA: {3}",
+                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Profundidad en Zona 1 insuficiente ({1:F3}% < {2:F1}% mín). Pivote tibio pegado a Zona 2.\n>>> RADIOGRAFÍA: {3}",
                     Time[0], swingDepthPercent, RatchetMinSwingDepthPercent, radiografiaLog));
                 return;
             }
@@ -1625,7 +1625,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // 3. FILTRO PENDIENTE TEMA 9 (Línea Azul v8.3):
             if (tema9SwingSlope < RatchetMinTemaSlope)
             {
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Pendiente TEMA 9 insuficiente ({1:+0.0000;-0.0000;0.0000} < {2:F2} pts/b requeridos). Rebote tibio sin aceleración.\n>>> RADIOGRAFÍA: {3}",
+                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Pendiente TEMA 9 insuficiente ({1:+0.0000;-0.0000;0.0000} < {2:F2} pts/b requeridos). Rebote tibio sin aceleración.\n>>> RADIOGRAFÍA: {3}",
                     Time[0], tema9SwingSlope, RatchetMinTemaSlope, radiografiaLog));
                 return;
             }
@@ -1633,7 +1633,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // 4. FILTRO DE DESPEGUE DE BASE SWING (Separación mínima del Low respecto al Swing Low):
             if (lowSeparationTicks < RatchetMinLowSeparationTicks)
             {
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Base de la barra demasiado cerca del suelo ({1:F1}tk < {2}tk requeridos desde Swing Low {3:F2}). Vela pegada al piso.\n>>> RADIOGRAFÍA: {4}",
+                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Base de la barra demasiado cerca del suelo ({1:F1}tk < {2}tk requeridos desde Swing Low {3:F2}). Vela pegada al piso.\n>>> RADIOGRAFÍA: {4}",
                     Time[0], lowSeparationTicks, RatchetMinLowSeparationTicks, swingLowPrice, radiografiaLog));
                 return;
             }
@@ -1655,7 +1655,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // 5. FILTRO ANTI-PERSECUCIÓN PORCENTUAL DINÁMICO (v8.3 / v9.1):
             if (separationDistanceLong > maxAllowedSeparationLong)
             {
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Persecución excesiva ({1:F3}% > {2:F1}% máx permitido [{3:F2} pts]). Precio sobre-extendido.\n>>> RADIOGRAFÍA: {4}",
+                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Persecución excesiva ({1:F3}% > {2:F1}% máx permitido [{3:F2} pts]). Precio sobre-extendido.\n>>> RADIOGRAFÍA: {4}",
                     Time[0], separationPercentLong, effectiveMaxSepPct, maxAllowedSeparationLong, radiografiaLog));
                 return;
             }
@@ -1664,7 +1664,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             double upperBigCurrent = keltnerBig.Upper[0];
             if (Close[0] > upperBigCurrent)
             {
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Anti-Kamikaze activado. Barra gatillo cerró fuera de Upper 3.5 ({1:F2} > {2:F2}). Clímax extremo.\n>>> RADIOGRAFÍA: {3}",
+                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Anti-Kamikaze activado. Barra gatillo cerró fuera de Upper 3.5 ({1:F2} > {2:F2}). Clímax extremo.\n>>> RADIOGRAFÍA: {3}",
                     Time[0], Close[0], upperBigCurrent, radiografiaLog));
                 return;
             }
@@ -1817,7 +1817,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         ? string.Format("Separación EMA200 insuficiente ({0:F3}% < {1:F1}% mín [{2:F2} pts]). Mercado en compresión/picadillo.", emaSeparationPercentShort, RatchetEmaMinSeparationPercent, requiredEmaDist)
                         : string.Format("Pendiente EMA200 plana/débil ({0:+0.0000;-0.0000;0.0000} > -{1:F2} mín). Sin inercia macro bajista.", normSlopeEma200, RatchetEmaMinSlopeThreshold));
 
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: {1}\n>>> RADIOGRAFÍA: {2}",
+                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: {1}\n>>> RADIOGRAFÍA: {2}",
                     Time[0], motivoMacro, radiografiaLogShort));
                 return;
             }
@@ -1825,7 +1825,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // 2. FILTRO DE ZONA ALTA (SOBRECOMPRA PROFUNDA EN ZONA 1 v8.3 Porcentual Dinámico):
             if (swingDepthPercentShort < RatchetMinSwingDepthPercent)
             {
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Profundidad en Zona 1 insuficiente ({1:F3}% < {2:F1}% mín). Pivote tibio pegado a Zona 2.\n>>> RADIOGRAFÍA: {3}",
+                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Profundidad en Zona 1 insuficiente ({1:F3}% < {2:F1}% mín). Pivote tibio pegado a Zona 2.\n>>> RADIOGRAFÍA: {3}",
                     Time[0], swingDepthPercentShort, RatchetMinSwingDepthPercent, radiografiaLogShort));
                 return;
             }
@@ -1833,7 +1833,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // 3. FILTRO PENDIENTE TEMA 9 (Línea Azul v8.3):
             if (tema9SwingSlope > -RatchetMinTemaSlope)
             {
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Pendiente TEMA 9 insuficiente ({1:+0.0000;-0.0000;0.0000} > -{2:F2} pts/b requeridos). Rechazo tibio sin aceleración bajista.\n>>> RADIOGRAFÍA: {3}",
+                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Pendiente TEMA 9 insuficiente ({1:+0.0000;-0.0000;0.0000} > -{2:F2} pts/b requeridos). Rechazo tibio sin aceleración bajista.\n>>> RADIOGRAFÍA: {3}",
                     Time[0], tema9SwingSlope, RatchetMinTemaSlope, radiografiaLogShort));
                 return;
             }
@@ -1841,7 +1841,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // 4. FILTRO DE DESPEGUE DE TECHO SWING (Separación mínima del High respecto al Swing High):
             if (highSeparationTicks < RatchetMinLowSeparationTicks)
             {
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Techo de la barra demasiado cerca del Swing High ({1:F1}tk < {2}tk requeridos desde Swing High {3:F2}). Vela pegada al techo.\n>>> RADIOGRAFÍA: {4}",
+                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Techo de la barra demasiado cerca del Swing High ({1:F1}tk < {2}tk requeridos desde Swing High {3:F2}). Vela pegada al techo.\n>>> RADIOGRAFÍA: {4}",
                     Time[0], highSeparationTicks, RatchetMinLowSeparationTicks, swingHighPrice, radiografiaLogShort));
                 return;
             }
@@ -1863,7 +1863,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // 5. FILTRO ANTI-PERSECUCIÓN PORCENTUAL DINÁMICO (v8.3 / v9.1):
             if (separationDistanceShort > maxAllowedSeparationShort)
             {
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Persecución excesiva ({1:F3}% > {2:F1}% máx permitido [{3:F2} pts]). Precio sobre-extendido.\n>>> RADIOGRAFÍA: {4}",
+                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Persecución excesiva ({1:F3}% > {2:F1}% máx permitido [{3:F2} pts]). Precio sobre-extendido.\n>>> RADIOGRAFÍA: {4}",
                     Time[0], separationPercentShort, effectiveMaxSepPct, maxAllowedSeparationShort, radiografiaLogShort));
                 return;
             }
@@ -1872,7 +1872,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             double lowerBigCurrent = keltnerBig.Lower[0];
             if (Close[0] < lowerBigCurrent)
             {
-                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Anti-Kamikaze activado. Barra gatillo cerró fuera de Lower 3.5 ({1:F2} < {2:F2}). Clímax extremo.\n>>> RADIOGRAFÍA: {3}",
+                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Anti-Kamikaze activado. Barra gatillo cerró fuera de Lower 3.5 ({1:F2} < {2:F2}). Clímax extremo.\n>>> RADIOGRAFÍA: {3}",
                     Time[0], Close[0], lowerBigCurrent, radiografiaLogShort));
                 return;
             }
@@ -2457,7 +2457,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         double maxSafeSl = Close[0] - (RatchetMaxSlTicks * TickSize);
                         initialSlPrice = Math.Max(baseSl, maxSafeSl);
                     }
-                    Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SL INICIAL FIJADO] Zona: {6} | Entrada Long @ {1:F2} | SL en {2:F2} ({3:F1} ticks de riesgo | Tope máx {4}tk = -${5:F2} USD). Trailing Estructural por Pisos de Cemento armado.",
+                    Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SL INICIAL FIJADO] Zona: {6} | Entrada Long @ {1:F2} | SL en {2:F2} ({3:F1} ticks de riesgo | Tope máx {4}tk = -${5:F2} USD). Trailing Estructural por Pisos de Cemento armado.",
                         Time[0], Close[0], initialSlPrice, (Close[0] - initialSlPrice) / TickSize, RatchetMaxSlTicks, (RatchetMaxSlTicks * TickSize * Instrument.MasterInstrument.PointValue * activeTradeContracts),
                         ratchetStartingZone == 2 ? "Modo Cohete (> Upper 1.75, SL Línea Media)" : (ratchetStartingZone == 1 ? "Zona Media (Midline a Azul, SL Swing)" : "Zona Baja (SL Swing)")));
                 }
@@ -2620,7 +2620,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         double maxSafeSl = Close[0] + (RatchetMaxSlTicks * TickSize);
                         initialSlPrice = Math.Min(baseSl, maxSafeSl);
                     }
-                    Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SL INICIAL FIJADO SHORT] Zona: {6} | Entrada Short @ {1:F2} | SL en {2:F2} ({3:F1} ticks de riesgo | Tope máx {4}tk = -${5:F2} USD). Trailing Estructural por Techos de Cemento armado.",
+                    Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SL INICIAL FIJADO SHORT] Zona: {6} | Entrada Short @ {1:F2} | SL en {2:F2} ({3:F1} ticks de riesgo | Tope máx {4}tk = -${5:F2} USD). Trailing Estructural por Techos de Cemento armado.",
                         Time[0], Close[0], initialSlPrice, (initialSlPrice - Close[0]) / TickSize, RatchetMaxSlTicks, (RatchetMaxSlTicks * TickSize * Instrument.MasterInstrument.PointValue * activeTradeContracts),
                         ratchetStartingZone == 2 ? "Modo Cohete Bajista (< Lower 1.75, SL Línea Media)" : (ratchetStartingZone == 1 ? "Zona Media (Midline a Azul, SL Swing)" : "Zona Alta (SL Swing)")));
                 }
@@ -2983,7 +2983,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                                 trancaBonusPrice = Instrument.MasterInstrument.RoundToTickSize(trancaPrice + bonusPoints);
 
                                 Print(string.Format("****************************************************************************************\n" +
-                                                    "{0} - [CASCADA_VEGA v8.3 | ¡TRANCA DE ADAMANTIUM CLAVADA! ESCALÓN {1} CONQUISTADO]\n" +
+                                                    "{0} - [CASCADA_VEGA v10.0 | ¡TRANCA DE ADAMANTIUM CLAVADA! ESCALÓN {1} CONQUISTADO]\n" +
                                                     "¡QUÉ GROSERÍA MI PEZ! El mercado perforó con fuerza la meta del Escalón {1} (${2:F2} USD).\n" +
                                                     "Tranca de Adamantium anclada en {3:F2} (Garantiza cerrar en ${4:F2} USD netos tras comisiones y slippage).\n" +
                                                     "Sprint Bonus armado en {5:F2} buscando +${6:F2} USD adicionales. ¡A romperla sin miedo!\n" +
@@ -3027,7 +3027,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                                         ExitLong("Exit_Tranca_TP_Bonus", exitSignal);
                                         double actualGain = (Close[0] - entryPrice) * dollarsPerPoint;
                                         Print(string.Format("****************************************************************************************\n" +
-                                                            "{0} - [CASCADA_VEGA v8.3 | ¡PUM, ADIÓS! SPRINT BONUS CORONADO]\n" +
+                                                            "{0} - [CASCADA_VEGA v10.0 | ¡PUM, ADIÓS! SPRINT BONUS CORONADO]\n" +
                                                             "¡GROSERÍA TOTAL! Alcanzó el TP Bonus en {1:F2}. Ganancia de +${2:F2} USD asegurada.\n" +
                                                             "Escalón {3} superado con creces. ¡Dinero blindado en la caja fuerte!\n" +
                                                             "****************************************************************************************",
@@ -3070,7 +3070,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                                         ExitLong("Exit_Tranca_Acero", exitSignal);
                                         double actualGain = (Close[0] - entryPrice) * dollarsPerPoint;
                                         Print(string.Format("****************************************************************************************\n" +
-                                                            "{0} - [CASCADA_VEGA v8.3 | TRANCA DE ADAMANTIUM INDESTRUCTIBLE EJECUTADA]\n" +
+                                                            "{0} - [CASCADA_VEGA v10.0 | TRANCA DE ADAMANTIUM INDESTRUCTIBLE EJECUTADA]\n" +
                                                             "El mercado intentó retroceder pero chocó contra las Garras de Wolverine en {1:F2}.\n" +
                                                             "Trade liquidado con +${2:F2} USD netos garantizados. ¡Escalón {3} (${4:F2} USD) sellado para siempre!\n" +
                                                             "****************************************************************************************",
@@ -3112,7 +3112,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         if (peakGainTicks >= 14 && Close[0] < keltnerBig.Upper[0])
                         {
                             ExitLong("Exit_SOBB_CicloTerminado", "SOBB_Long");
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - CICLO TERMINADO REAL] Repliegue adentro de Upper 3.5 ({1:F2}). Salida a Mercado @ ~{2:F2} (+{3:F1} tks pico).",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - CICLO TERMINADO REAL] Repliegue adentro de Upper 3.5 ({1:F2}). Salida a Mercado @ ~{2:F2} (+{3:F1} tks pico).",
                                 Time[0], keltnerBig.Upper[0], Close[0], peakGainTicks));
                             return;
                         }
@@ -3168,19 +3168,19 @@ namespace NinjaTrader.NinjaScript.Strategies
                         if (ratchetPisoConquistado == 0 && Low[0] >= (midline + (1 * TickSize)))
                         {
                             ratchetPisoConquistado = 1;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | PISO 1 CONQUISTADO] Barra con despegue real sobre Línea Media ({1:F2} >= {2:F2} + 1tk). Piso de cemento armado en Línea Media.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | PISO 1 CONQUISTADO] Barra con despegue real sobre Línea Media ({1:F2} >= {2:F2} + 1tk). Piso de cemento armado en Línea Media.",
                                 Time[0], Low[0], midline));
                         }
                         if (ratchetPisoConquistado == 1 && Low[0] >= (upperSmall + (1 * TickSize)))
                         {
                             ratchetPisoConquistado = 2;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | PISO 2 CONQUISTADO] Barra con despegue real sobre Upper 1.75 ({1:F2} >= {2:F2} + 1tk). Piso de cemento elevado a Banda Pequeña.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | PISO 2 CONQUISTADO] Barra con despegue real sobre Upper 1.75 ({1:F2} >= {2:F2} + 1tk). Piso de cemento elevado a Banda Pequeña.",
                                 Time[0], Low[0], upperSmall));
                         }
                         if (ratchetPisoConquistado == 2 && Low[0] >= (upperBig + (1 * TickSize)))
                         {
                             ratchetPisoConquistado = 3;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | PISO 3 CONQUISTADO] Barra con despegue real sobre Upper 3.5 ({1:F2} >= {2:F2} + 1tk). Fuga exterior en órbita.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | PISO 3 CONQUISTADO] Barra con despegue real sobre Upper 3.5 ({1:F2} >= {2:F2} + 1tk). Fuga exterior en órbita.",
                                 Time[0], Low[0], upperBig));
                         }
                     }
@@ -3191,13 +3191,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                         if (ratchetPisoConquistado < 2 && Low[0] >= (upperSmall + (1 * TickSize)))
                         {
                             ratchetPisoConquistado = 2;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | PISO 2 CONQUISTADO] Entrada Zona Media superó con despegue Upper 1.75 ({1:F2} >= {2:F2} + 1tk). Piso elevado a Banda Pequeña.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | PISO 2 CONQUISTADO] Entrada Zona Media superó con despegue Upper 1.75 ({1:F2} >= {2:F2} + 1tk). Piso elevado a Banda Pequeña.",
                                 Time[0], Low[0], upperSmall));
                         }
                         if (ratchetPisoConquistado == 2 && Low[0] >= (upperBig + (1 * TickSize)))
                         {
                             ratchetPisoConquistado = 3;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | PISO 3 CONQUISTADO] Barra con despegue real sobre Upper 3.5 ({1:F2} >= {2:F2} + 1tk). Fuga exterior en órbita.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | PISO 3 CONQUISTADO] Barra con despegue real sobre Upper 3.5 ({1:F2} >= {2:F2} + 1tk). Fuga exterior en órbita.",
                                 Time[0], Low[0], upperBig));
                         }
                     }
@@ -3209,7 +3209,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         if (ratchetPisoConquistado < 3 && Low[0] >= (upperBig + (1 * TickSize)))
                         {
                             ratchetPisoConquistado = 3;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | PISO 3 CONQUISTADO] Cohete superó con despegue Upper 3.5 ({1:F2} >= {2:F2} + 1tk). Piso elevado a Banda Grande.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | PISO 3 CONQUISTADO] Cohete superó con despegue Upper 3.5 ({1:F2} >= {2:F2} + 1tk). Piso elevado a Banda Grande.",
                                 Time[0], Low[0], upperBig));
                         }
                     }
@@ -3248,7 +3248,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if (ratchetEntryQty >= 3 && !ratchetChokeActive && ticksAfueraUpperBig >= RatchetChokeOutsideTicks)
                     {
                         ratchetChokeActive = true;
-                        Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FASE 4 MODO AHOGO ACTIVADO] Superó {1:F1} ticks fuera de Upper 3.5 ({2:F2}). Trailing ceñido a {3} ticks del High activado.",
+                        Print(string.Format("{0} - [CASCADA_VEGA v10.0 | FASE 4 MODO AHOGO ACTIVADO] Superó {1:F1} ticks fuera de Upper 3.5 ({2:F2}). Trailing ceñido a {3} ticks del High activado.",
                             Time[0], ticksAfueraUpperBig, upperBig, RatchetChicleTicks));
                     }
 
@@ -3306,7 +3306,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                                 else
                                 {
                                     ratchetEarlySwingPassed = true;
-                                    Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SWING TEMPRANO SUPERADO LONG] Barra {1}. Precio ({2:F2} > {3:F2}) rompió el techo. Prueba superada, trade continúa libre.",
+                                    Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SWING TEMPRANO SUPERADO LONG] Barra {1}. Precio ({2:F2} > {3:F2}) rompió el techo. Prueba superada, trade continúa libre.",
                                         Time[0], barsInTradeLong, Close[0], thresholdPrice));
                                 }
                             }
@@ -3327,7 +3327,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                             ExitLong(currentQty, "Exit_Ratchet_Asfixia", "");
                             ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
                             ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SALIDA ASFIXIA LONG] Trade estancado ({1:F1} ticks PnL <= {2}tk tras {3} barras) y Pendiente Línea Media en contra ({4:F4} <= 0). Aborto de seguridad ejecutado. Cuarentena de {5} barras activa hasta barra {6}.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SALIDA ASFIXIA LONG] Trade estancado ({1:F1} ticks PnL <= {2}tk tras {3} barras) y Pendiente Línea Media en contra ({4:F4} <= 0). Aborto de seguridad ejecutado. Cuarentena de {5} barras activa hasta barra {6}.",
                                 Time[0], currentPnlTicks, RatchetHealthCheckMaxPnlTicks, barsInTradeLong, normSlopeHealth, RatchetLossCooldownBars, ratchetLongCooldownUntilBar));
                             return;
                         }
@@ -3340,7 +3340,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         if (Close[0] <= chokeSl || Low[0] <= chokeSl)
                         {
                             ExitLong(currentQty, "Exit_Ratchet_Choke4tk", "");
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SALIDA CHOKE PARABÓLICO] Liquidado en la cima @ ~{1:F2} (Pico: {2:F2} | Trailing {3}tk). ¡Grosería de trade!",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SALIDA CHOKE PARABÓLICO] Liquidado en la cima @ ~{1:F2} (Pico: {2:F2} | Trailing {3}tk). ¡Grosería de trade!",
                                 Time[0], Close[0], highestPriceSinceEntry, RatchetChicleTicks));
                             return;
                         }
@@ -3351,7 +3351,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         if (High[0] < upperBig)
                         {
                             ExitLong(currentQty, "Exit_Ratchet_PisoUpper35", "");
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SALIDA PISO 3 UPPER 3.5] Barra completica perforó Upper 3.5 hacia abajo ({1:F2} < {2:F2}). Ganancia estelar embolsillada.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SALIDA PISO 3 UPPER 3.5] Barra completica perforó Upper 3.5 hacia abajo ({1:F2} < {2:F2}). Ganancia estelar embolsillada.",
                                 Time[0], High[0], upperBig));
                             return;
                         }
@@ -3366,7 +3366,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                             if (High[0] < midline)
                             {
                                 ExitLong(currentQty, "Exit_Ratchet_PisoMidline", "");
-                                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SALIDA PISO 2 LÍNEA MEDIA] Pendiente alcista ({1:F4} > 0). Barra perforó Línea Media ({2:F2} < {3:F2}). Resguardo en Línea Media.",
+                                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SALIDA PISO 2 LÍNEA MEDIA] Pendiente alcista ({1:F4} > 0). Barra perforó Línea Media ({2:F2} < {3:F2}). Resguardo en Línea Media.",
                                     Time[0], normSlope, High[0], midline));
                                 return;
                             }
@@ -3377,7 +3377,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                             if (High[0] < upperSmall)
                             {
                                 ExitLong(currentQty, "Exit_Ratchet_PisoUpper175", "");
-                                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SALIDA PISO 2 UPPER 1.75] Pendiente plana o contraria ({1:F4} <= 0). Barra perforó Upper 1.75 ({2:F2} < {3:F2}). Tramo superior asegurado.",
+                                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SALIDA PISO 2 UPPER 1.75] Pendiente plana o contraria ({1:F4} <= 0). Barra perforó Upper 1.75 ({2:F2} < {3:F2}). Tramo superior asegurado.",
                                     Time[0], normSlope, High[0], upperSmall));
                                 return;
                             }
@@ -3395,7 +3395,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                                 ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
                                 ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
                             }
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SALIDA PISO LÍNEA MEDIA] Barra completa perforó Línea Media hacia abajo ({1:F2} < {2:F2}). Contratos restantes protegidos en Línea Media.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SALIDA PISO LÍNEA MEDIA] Barra completa perforó Línea Media hacia abajo ({1:F2} < {2:F2}). Contratos restantes protegidos en Línea Media.",
                                 Time[0], High[0], midline));
                             return;
                         }
@@ -3709,7 +3709,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                                 trancaBonusPrice = Instrument.MasterInstrument.RoundToTickSize(trancaPrice - bonusPoints);
 
                                 Print(string.Format("****************************************************************************************\n" +
-                                                    "{0} - [CASCADA_VEGA v8.3 | ¡TRANCA DE ADAMANTIUM CLAVADA! ESCALÓN {1} CONQUISTADO]\n" +
+                                                    "{0} - [CASCADA_VEGA v10.0 | ¡TRANCA DE ADAMANTIUM CLAVADA! ESCALÓN {1} CONQUISTADO]\n" +
                                                     "¡QUÉ GROSERÍA MI PEZ! El mercado perforó con fuerza la meta del Escalón {1} (${2:F2} USD).\n" +
                                                     "Tranca de Adamantium anclada en {3:F2} (Garantiza cerrar en ${4:F2} USD netos tras comisiones y slippage).\n" +
                                                     "Sprint Bonus armado en {5:F2} buscando +${6:F2} USD adicionales. ¡A romperla sin miedo!\n" +
@@ -3753,7 +3753,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                                         ExitShort("Exit_Tranca_TP_Bonus", exitSignal);
                                         double actualGain = (entryPrice - Close[0]) * dollarsPerPoint;
                                         Print(string.Format("****************************************************************************************\n" +
-                                                            "{0} - [CASCADA_VEGA v8.3 | ¡PUM, ADIÓS! SPRINT BONUS CORONADO]\n" +
+                                                            "{0} - [CASCADA_VEGA v10.0 | ¡PUM, ADIÓS! SPRINT BONUS CORONADO]\n" +
                                                             "¡GROSERÍA TOTAL! Alcanzó el TP Bonus en {1:F2}. Ganancia de +${2:F2} USD asegurada.\n" +
                                                             "Escalón {3} superado con creces. ¡Dinero blindado en la caja fuerte!\n" +
                                                             "****************************************************************************************",
@@ -3796,7 +3796,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                                         ExitShort("Exit_Tranca_Acero", exitSignal);
                                         double actualGain = (entryPrice - Close[0]) * dollarsPerPoint;
                                         Print(string.Format("****************************************************************************************\n" +
-                                                            "{0} - [CASCADA_VEGA v8.3 | TRANCA DE ADAMANTIUM INDESTRUCTIBLE EJECUTADA]\n" +
+                                                            "{0} - [CASCADA_VEGA v10.0 | TRANCA DE ADAMANTIUM INDESTRUCTIBLE EJECUTADA]\n" +
                                                             "El mercado intentó retroceder pero chocó contra las Garras de Wolverine en {1:F2}.\n" +
                                                             "Trade liquidado con +${2:F2} USD netos garantizados. ¡Escalón {3} (${4:F2} USD) sellado para siempre!\n" +
                                                             "****************************************************************************************",
@@ -3838,7 +3838,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         if (peakGainTicks >= 14 && Close[0] > keltnerBig.Lower[0])
                         {
                             ExitShort("Exit_SOBB_CicloTerminado", "SOBB_Short");
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SOBB - CICLO TERMINADO REAL] Repliegue adentro de Lower 3.5 ({1:F2}). Salida a Mercado @ ~{2:F2} (+{3:F1} tks pico).",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SOBB - CICLO TERMINADO REAL] Repliegue adentro de Lower 3.5 ({1:F2}). Salida a Mercado @ ~{2:F2} (+{3:F1} tks pico).",
                                 Time[0], keltnerBig.Lower[0], Close[0], peakGainTicks));
                             return;
                         }
@@ -3894,19 +3894,19 @@ namespace NinjaTrader.NinjaScript.Strategies
                         if (ratchetPisoConquistado == 0 && High[0] <= (midline - (1 * TickSize)))
                         {
                             ratchetPisoConquistado = 1;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | TECHO 1 CONQUISTADO] Barra con despegue real bajo Línea Media ({1:F2} <= {2:F2} - 1tk). Techo de cemento armado en Línea Media.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | TECHO 1 CONQUISTADO] Barra con despegue real bajo Línea Media ({1:F2} <= {2:F2} - 1tk). Techo de cemento armado en Línea Media.",
                                 Time[0], High[0], midline));
                         }
                         if (ratchetPisoConquistado == 1 && High[0] <= (lowerSmall - (1 * TickSize)))
                         {
                             ratchetPisoConquistado = 2;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | TECHO 2 CONQUISTADO] Barra con despegue real bajo Lower 1.75 ({1:F2} <= {2:F2} - 1tk). Techo de cemento bajado a Banda Pequeña.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | TECHO 2 CONQUISTADO] Barra con despegue real bajo Lower 1.75 ({1:F2} <= {2:F2} - 1tk). Techo de cemento bajado a Banda Pequeña.",
                                 Time[0], High[0], lowerSmall));
                         }
                         if (ratchetPisoConquistado == 2 && High[0] <= (lowerBig - (1 * TickSize)))
                         {
                             ratchetPisoConquistado = 3;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | TECHO 3 CONQUISTADO] Barra con despegue real bajo Lower 3.5 ({1:F2} <= {2:F2} - 1tk). Fuga exterior bajista hacia el abismo.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | TECHO 3 CONQUISTADO] Barra con despegue real bajo Lower 3.5 ({1:F2} <= {2:F2} - 1tk). Fuga exterior bajista hacia el abismo.",
                                 Time[0], High[0], lowerBig));
                         }
                     }
@@ -3917,13 +3917,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                         if (ratchetPisoConquistado < 2 && High[0] <= (lowerSmall - (1 * TickSize)))
                         {
                             ratchetPisoConquistado = 2;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | TECHO 2 CONQUISTADO] Entrada Zona Media superó hacia abajo Lower 1.75 ({1:F2} <= {2:F2} - 1tk). Techo bajado a Banda Pequeña.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | TECHO 2 CONQUISTADO] Entrada Zona Media superó hacia abajo Lower 1.75 ({1:F2} <= {2:F2} - 1tk). Techo bajado a Banda Pequeña.",
                                 Time[0], High[0], lowerSmall));
                         }
                         if (ratchetPisoConquistado == 2 && High[0] <= (lowerBig - (1 * TickSize)))
                         {
                             ratchetPisoConquistado = 3;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | TECHO 3 CONQUISTADO] Barra con despegue real bajo Lower 3.5 ({1:F2} <= {2:F2} - 1tk). Fuga exterior bajista hacia el abismo.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | TECHO 3 CONQUISTADO] Barra con despegue real bajo Lower 3.5 ({1:F2} <= {2:F2} - 1tk). Fuga exterior bajista hacia el abismo.",
                                 Time[0], High[0], lowerBig));
                         }
                     }
@@ -3935,7 +3935,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         if (ratchetPisoConquistado < 3 && High[0] <= (lowerBig - (1 * TickSize)))
                         {
                             ratchetPisoConquistado = 3;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | TECHO 3 CONQUISTADO] Cohete bajista superó con despegue Lower 3.5 ({1:F2} <= {2:F2} - 1tk). Techo bajado a Banda Grande.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | TECHO 3 CONQUISTADO] Cohete bajista superó con despegue Lower 3.5 ({1:F2} <= {2:F2} - 1tk). Techo bajado a Banda Grande.",
                                 Time[0], High[0], lowerBig));
                         }
                     }
@@ -3974,7 +3974,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if (ratchetEntryQty >= 3 && !ratchetChokeActive && ticksAfueraLowerBig >= RatchetChokeOutsideTicks)
                     {
                         ratchetChokeActive = true;
-                        Print(string.Format("{0} - [CASCADA_VEGA v8.3 | FASE 4 MODO AHOGO CORTOS ACTIVADO] Superó {1:F1} ticks fuera de Lower 3.5 ({2:F2}). Trailing ceñido a {3} ticks del Low activado.",
+                        Print(string.Format("{0} - [CASCADA_VEGA v10.0 | FASE 4 MODO AHOGO CORTOS ACTIVADO] Superó {1:F1} ticks fuera de Lower 3.5 ({2:F2}). Trailing ceñido a {3} ticks del Low activado.",
                             Time[0], ticksAfueraLowerBig, lowerBig, RatchetChicleTicks));
                     }
 
@@ -4039,7 +4039,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                                 {
                                     // La vela completica logró cerrar por debajo del suelo: ¡Prueba superada, dejamos correr el trade libremente!
                                     ratchetEarlySwingPassed = true;
-                                    Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SWING TEMPRANO SUPERADO SHORT] Barra {1}. Precio ({2:F2} < {3:F2}) perforó el suelo. Prueba superada, trade continúa libre.",
+                                    Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SWING TEMPRANO SUPERADO SHORT] Barra {1}. Precio ({2:F2} < {3:F2}) perforó el suelo. Prueba superada, trade continúa libre.",
                                         Time[0], barsInTradeShort, Close[0], thresholdPrice));
                                 }
                             }
@@ -4061,7 +4061,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                             ExitShort(currentQty, "Exit_Ratchet_Asfixia", "");
                             ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
                             ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SALIDA ASFIXIA SHORT] Trade estancado ({1:F1} ticks PnL <= {2}tk tras {3} barras) y Pendiente Línea Media en contra ({4:F4} >= 0). Aborto de seguridad ejecutado. Cuarentena de {5} barras activa hasta barra {6}.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SALIDA ASFIXIA SHORT] Trade estancado ({1:F1} ticks PnL <= {2}tk tras {3} barras) y Pendiente Línea Media en contra ({4:F4} >= 0). Aborto de seguridad ejecutado. Cuarentena de {5} barras activa hasta barra {6}.",
                                 Time[0], currentPnlTicks, RatchetHealthCheckMaxPnlTicks, barsInTradeShort, normSlopeHealth, RatchetLossCooldownBars, ratchetShortCooldownUntilBar));
                             return;
                         }
@@ -4074,7 +4074,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         if (Close[0] >= chokeSl || High[0] >= chokeSl)
                         {
                             ExitShort(currentQty, "Exit_Ratchet_Choke4tk", "");
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SALIDA CHOKE PARABÓLICO CORTOS] Liquidado en el fondo @ ~{1:F2} (Valle: {2:F2} | Trailing {3}tk). ¡Grosería de trade!",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SALIDA CHOKE PARABÓLICO CORTOS] Liquidado en el fondo @ ~{1:F2} (Valle: {2:F2} | Trailing {3}tk). ¡Grosería de trade!",
                                 Time[0], Close[0], lowestPriceSinceEntry, RatchetChicleTicks));
                             return;
                         }
@@ -4085,7 +4085,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         if (Low[0] > lowerBig)
                         {
                             ExitShort(currentQty, "Exit_Ratchet_TechoLower35", "");
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SALIDA TECHO 3 LOWER 3.5] Barra completica perforó Lower 3.5 hacia arriba ({1:F2} > {2:F2}). Ganancia estelar embolsillada.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SALIDA TECHO 3 LOWER 3.5] Barra completica perforó Lower 3.5 hacia arriba ({1:F2} > {2:F2}). Ganancia estelar embolsillada.",
                                 Time[0], Low[0], lowerBig));
                             return;
                         }
@@ -4100,7 +4100,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                             if (Low[0] > midline)
                             {
                                 ExitShort(currentQty, "Exit_Ratchet_TechoMidline", "");
-                                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SALIDA TECHO 2 LÍNEA MEDIA] Pendiente bajista ({1:F4} < 0). Barra perforó Línea Media ({2:F2} > {3:F2}). Resguardo en Línea Media.",
+                                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SALIDA TECHO 2 LÍNEA MEDIA] Pendiente bajista ({1:F4} < 0). Barra perforó Línea Media ({2:F2} > {3:F2}). Resguardo en Línea Media.",
                                     Time[0], normSlope, Low[0], midline));
                                 return;
                             }
@@ -4111,7 +4111,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                             if (Low[0] > lowerSmall)
                             {
                                 ExitShort(currentQty, "Exit_Ratchet_TechoLower175", "");
-                                Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SALIDA TECHO 2 LOWER 1.75] Pendiente plana o contraria ({1:F4} >= 0). Barra perforó Lower 1.75 ({2:F2} > {3:F2}). Tramo inferior asegurado.",
+                                Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SALIDA TECHO 2 LOWER 1.75] Pendiente plana o contraria ({1:F4} >= 0). Barra perforó Lower 1.75 ({2:F2} > {3:F2}). Tramo inferior asegurado.",
                                     Time[0], normSlope, Low[0], lowerSmall));
                                 return;
                             }
@@ -4129,7 +4129,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                                 ratchetLongCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
                                 ratchetShortCooldownUntilBar = CurrentBar + RatchetLossCooldownBars;
                             }
-                            Print(string.Format("{0} - [CASCADA_VEGA v8.3 | SALIDA TECHO LÍNEA MEDIA] Barra completa perforó Línea Media hacia arriba ({1:F2} > {2:F2}). Contratos restantes protegidos en Línea Media.",
+                            Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SALIDA TECHO LÍNEA MEDIA] Barra completa perforó Línea Media hacia arriba ({1:F2} > {2:F2}). Contratos restantes protegidos en Línea Media.",
                                 Time[0], Low[0], midline));
                             return;
                         }
@@ -4605,7 +4605,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         soundEarlyWinPlayed = true;
                         PlayStrategySound(SoundEarlyWin);
                     }
-                    Print(string.Format("{0} - [CASCADA_VEGA v8.3 | ¡VICTORIA TEMPRANA TRADE 1!] Trade 1 alcanzó ${1:F2} USD (>= ${2:F2} meta) y posición 100% cerrada. ¡Nos fuimos a esquiar! ⛷️ Operativa bloqueada con la plata a salvo.",
+                    Print(string.Format("{0} - [CASCADA_VEGA v10.0 | ¡VICTORIA TEMPRANA TRADE 1!] Trade 1 alcanzó ${1:F2} USD (>= ${2:F2} meta) y posición 100% cerrada. ¡Nos fuimos a esquiar! ⛷️ Operativa bloqueada con la plata a salvo.",
                         Time[0], dailyRealizedPnL, effectiveEarlyWinGoal));
                     return;
                 }
@@ -4754,16 +4754,16 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         #region Propiedades Expuestas en NinjaTrader UI
         [NinjaScriptProperty]
-        [Display(Name = "1. Confirmación Velas Ratchet (V4/V5)", Description = "0 = Off (v9.0 base) | 1 = Últimas 2 velas (V3+V4) | 2 = Últimas 3 velas (V2+V3+V4) | 3 = Todas las 4 (V1..V4) | 4 = Esperar a Barra 5 (V4+V5).", GroupName = LAB_GROUP_NAME, Order = 1)]
+        [Display(Name = "1. Confirmación Velas Ratchet (V4/V5)", Description = "v10.0 oficial = 4 (WaitBar5_V4V5: espera Barra 5 con V4+V5). 0 = Off | 1 = Últimas 2 (V3+V4) | 2 = Últimas 3 (V2+V3+V4) | 3 = Todas 4 (V1..V4) | 4 = Barra 5 (V4+V5).", GroupName = LAB_GROUP_NAME, Order = 1)]
         public RatchetCandleConfirmModeEnum RatchetCandleConfirmMode { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "2. Permitir Zona Media (Hasta Banda 1.75)", Description = "false = v9.0 (exige cerrar antes de Línea Blanca) | true = permite entrar entre Línea Blanca y Banda Azul 1.75.", GroupName = LAB_GROUP_NAME, Order = 2)]
+        [Display(Name = "2. Permitir Zona Media (Hasta Banda 1.75)", Description = "v10.0 oficial = true (permite entrar entre Línea Blanca y Banda Azul 1.75 con pista libre). false = exige cerrar antes de Línea Blanca.", GroupName = LAB_GROUP_NAME, Order = 2)]
         public bool RatchetAllowMiddleZone { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.0, 90.0)]
-        [Display(Name = "3. Máx Persecución Override % (0 = v9.0)", Description = "0 = usa 47.5% de v9.0. >0 (ej. 65%) permite entrar más lejos del Swing cuando se habilita Zona Media o Barra 5.", GroupName = LAB_GROUP_NAME, Order = 3)]
+        [Display(Name = "3. Máx Persecución Override % (0 = Base)", Description = "v10.0 oficial = 65%. 0 = usa 47.5% base. >0 permite entrar más lejos del Swing cuando se habilita Zona Media o Barra 5.", GroupName = LAB_GROUP_NAME, Order = 3)]
         public double RatchetMaxSeparationOverridePct { get; set; }
 
         [NinjaScriptProperty]
@@ -4777,11 +4777,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double RatchetMinRoomToBand35Ticks { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "6. SL en Midline si Entra en Zona Media", Description = "false = SL en Swing (v9.0). true = si cerró pasando Línea Blanca (Zona Media), ancla el SL en Midline ± 3 ticks.", GroupName = LAB_GROUP_NAME, Order = 6)]
+        [Display(Name = "6. SL en Midline si Entra en Zona Media", Description = "v10.0 oficial = false (SL estructural en el Swing). true = si cerró pasando Línea Blanca (Zona Media), ancla el SL en Midline ± 3 ticks.", GroupName = LAB_GROUP_NAME, Order = 6)]
         public bool RatchetUseMidlineSlInMiddleZone { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "7. C1 TP en Banda Azul 1.75 (0 = +18tk v9.0)", Description = "false = +18 ticks fijo (v9.0). true = el Cajero C1 busca toque dinámico de Banda Azul 1.75 opuesta.", GroupName = LAB_GROUP_NAME, Order = 7)]
+        [Display(Name = "7. C1 TP en Banda Azul 1.75 (v10.0)", Description = "v10.0 oficial = true (el Cajero C1 busca toque dinámico de Banda Azul 1.75 opuesta). false = +18 ticks fijo.", GroupName = LAB_GROUP_NAME, Order = 7)]
         public bool RatchetC1TpAtBand175 { get; set; }
 
         [NinjaScriptProperty]
@@ -4803,7 +4803,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "Número de Contratos", Description = "Selector v9.0: 1 = Cajero Solitario (arranque seguro en vivo) | 2 = Cajero + Banda 3.5 | 3 = Escuadrón Completo (Cajero + 3.5 + Astronauta)", GroupName = "02. Gestión de Posición", Order = 1)]
+        [Display(Name = "Número de Contratos", Description = "Selector v10.0: 1 = Cajero Solitario (arranque seguro en vivo) | 2 = Cajero + Banda 3.5 | 3 = Escuadrón Completo (Cajero + 3.5 + Astronauta)", GroupName = "02. Gestión de Posición", Order = 1)]
         public int Contracts { get; set; }
 
         [NinjaScriptProperty]
@@ -5035,12 +5035,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(0.05, 1.0)]
-        [Display(Name = "Cascada Umbral Pendiente Base", Description = "Umbral base de aceleración de Pendiente Normalizada (LinReg 5 / ATR 14) para arranque (0.16 por defecto v8.1)", GroupName = "05. As 4: Cascada Surfer", Order = 14)]
+        [Display(Name = "Cascada Umbral Pendiente Base", Description = "Umbral base de aceleración de Pendiente Normalizada (LinReg 5 / ATR 14) para arranque (0.16 por defecto v10.0)", GroupName = "05. As 4: Cascada Surfer", Order = 14)]
         public double CascadaSlopeThreshold { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.10, 0.50)]
-        [Display(Name = "Cascada Umbral Gatillo Barra 2", Description = "Umbral de aceleración exigido en la barra 2 de confirmación para gatillar (0.17 institucional v8.1)", GroupName = "05. As 4: Cascada Surfer", Order = 15)]
+        [Display(Name = "Cascada Umbral Gatillo Barra 2", Description = "Umbral de aceleración exigido en la barra 2 de confirmación para gatillar (0.17 institucional v10.0)", GroupName = "05. As 4: Cascada Surfer", Order = 15)]
         public double CascadaSlopeTriggerThreshold { get; set; }
 
         [NinjaScriptProperty]
@@ -5054,7 +5054,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(10, 100)]
-        [Display(Name = "Cascada Techo Máximo Exterior (Ticks)", Description = "Límite máximo de ticks fuera de Banda 3.5 para permitir disparo (27 ticks por defecto v8.3)", GroupName = "05. As 4: Cascada Surfer", Order = 18)]
+        [Display(Name = "Cascada Techo Máximo Exterior (Ticks)", Description = "Límite máximo de ticks fuera de Banda 3.5 para permitir disparo (27 ticks por defecto v10.0)", GroupName = "05. As 4: Cascada Surfer", Order = 18)]
         public int CascadaMaxOutsideTicks { get; set; }
 
         [NinjaScriptProperty]
@@ -5091,9 +5091,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Cascada Anti-Hook Distancia Mín (Ticks)", Description = "Mínimo de ticks de pista libre frente a un Swing High/Low en zona extrema para autorizar disparo (10 ticks)", GroupName = "05. As 4: Cascada Surfer", Order = 25)]
         public int CascadaAntiHookMinDistanceTicks { get; set; }
 
-        #region Propiedades As 3: Ratchet v8.3 (Swing Surfer de Expansión Porcentual Multicontrato)
+        #region Propiedades As 3: Ratchet v10.0 (Swing Surfer de Expansión Porcentual Multicontrato)
         [NinjaScriptProperty]
-        [Display(Name = "1. Activar Ratchet v8.3", Description = "Activa el As 3 Ratchet v8.3 Bidireccional con Arquitectura Porcentual Dinámica y liquidación de C2 en Banda 3.5", GroupName = RATCHET_GROUP_NAME, Order = 1)]
+        [Display(Name = "1. Activar Ratchet v10.0", Description = "Activa el As 3 Ratchet v10.0 Bidireccional con Arquitectura Porcentual Dinámica y liquidación de C2 en Banda 3.5", GroupName = RATCHET_GROUP_NAME, Order = 1)]
         public bool RatchetEnabled { get; set; }
 
         [NinjaScriptProperty]
@@ -5117,7 +5117,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(2, 50)]
-        [Display(Name = "5. Choke Ticks fuera de Banda 3.5", Description = "Ticks por fuera de Banda Grande 3.5 requeridos para activar Fase 4 Choke Parabólico (12 ticks por defecto v8.1)", GroupName = RATCHET_GROUP_NAME, Order = 6)]
+        [Display(Name = "5. Choke Ticks fuera de Banda 3.5", Description = "Ticks por fuera de Banda Grande 3.5 requeridos para activar Fase 4 Choke Parabólico (12 ticks por defecto v10.0)", GroupName = RATCHET_GROUP_NAME, Order = 6)]
         public int RatchetChokeOutsideTicks { get; set; }
 
         [NinjaScriptProperty]
@@ -5127,21 +5127,21 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(-10, 20)]
-        [Display(Name = "7. Offset C2 Banda 3.5 (Ticks)", Description = "Ticks de ajuste sobre Banda 3.5 para liquidar Contrato 2 o Monocontrato (0 ticks = cobro en el toque exacto de Banda 3.5 v8.1)", GroupName = RATCHET_GROUP_NAME, Order = 8)]
+        [Display(Name = "7. Offset C2 Banda 3.5 (Ticks)", Description = "Ticks de ajuste sobre Banda 3.5 para liquidar Contrato 2 o Monocontrato (0 ticks = cobro en el toque exacto de Banda 3.5 v10.0)", GroupName = RATCHET_GROUP_NAME, Order = 8)]
         public int RatchetC2UpperBigOffsetTicks { get; set; }
 
         [NinjaScriptProperty]
         [Range(2, 30)]
-        [Display(Name = "8. Separación Mínima Base/Techo Swing (Ticks)", Description = "Separación mínima en ticks entre la base/techo de la vela 4 y el Swing para confirmar despegue real (6 ticks = 1.5 pts v8.1)", GroupName = RATCHET_GROUP_NAME, Order = 9)]
+        [Display(Name = "8. Separación Mínima Base/Techo Swing (Ticks)", Description = "Separación mínima en ticks entre la base/techo de la vela 4 y el Swing para confirmar despegue real (6 ticks = 1.5 pts v10.0)", GroupName = RATCHET_GROUP_NAME, Order = 9)]
         public int RatchetMinLowSeparationTicks { get; set; }
 
         [NinjaScriptProperty]
         [Range(10.0, 90.0)]
-        [Display(Name = "9. Filtro Anti-Persecución: Consumo Máximo Canal (%)", Description = "Porcentaje máximo del ancho total del canal que el precio puede haber recorrido desde el Swing (47.5% por defecto v8.1). Evita compras en techos o ventas en suelos.", GroupName = RATCHET_GROUP_NAME, Order = 10)]
+        [Display(Name = "9. Filtro Anti-Persecución: Consumo Máximo Canal (%)", Description = "Porcentaje máximo del ancho total del canal que el precio puede haber recorrido desde el Swing (47.5% base / 65% override Zona Media en v10.0). Evita compras en techos o ventas en suelos.", GroupName = RATCHET_GROUP_NAME, Order = 10)]
         public double RatchetMaxSeparationPercent { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "10. Activar Chequeo de Salud (Health-Check)", Description = "Evalúa si el trade arrancó con fuerza tras N barras; si está estancado y la pendiente de Línea Media está en contra, aborta a Breakeven salvando de stops llenos (activo por defecto v8.3)", GroupName = RATCHET_GROUP_NAME, Order = 11)]
+        [Display(Name = "10. Activar Chequeo de Salud (Health-Check)", Description = "Evalúa si el trade arrancó con fuerza tras N barras; si está estancado y la pendiente de Línea Media está en contra, aborta a Breakeven salvando de stops llenos (activo por defecto v10.0)", GroupName = RATCHET_GROUP_NAME, Order = 11)]
         public bool RatchetHealthCheckEnabled { get; set; }
 
         [NinjaScriptProperty]
@@ -5160,63 +5160,63 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int RatchetLossCooldownBars { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "14. Activar Aborto por Swing Prematuro", Description = "Si tras N barras de entrar el precio no superó el último Swing o techo relevante, aborta inmediatamente (v8.1)", GroupName = RATCHET_GROUP_NAME, Order = 15)]
+        [Display(Name = "14. Activar Aborto por Swing Prematuro", Description = "Si tras N barras de entrar el precio no superó el último Swing o techo relevante, aborta inmediatamente (v10.0)", GroupName = RATCHET_GROUP_NAME, Order = 15)]
         public bool RatchetEarlySwingAbortEnabled { get; set; }
 
         [NinjaScriptProperty]
         [Range(4, 30)]
-        [Display(Name = "15. Ventana Máxima Barras Aborto Swing", Description = "Barras de respiro tras la entrada antes de evaluar si el precio rompió el techo/suelo prematuro (10 barras por defecto v8.1)", GroupName = RATCHET_GROUP_NAME, Order = 16)]
+        [Display(Name = "15. Ventana Máxima Barras Aborto Swing", Description = "Barras de respiro tras la entrada antes de evaluar si el precio rompió el techo/suelo prematuro (10 barras por defecto v10.0)", GroupName = RATCHET_GROUP_NAME, Order = 16)]
         public int RatchetEarlySwingMaxBars { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 10)]
-        [Display(Name = "16. Tolerancia Confirmación Swing (Ticks)", Description = "Ticks de margen respecto al swing para considerar superado el nivel (0 ticks por defecto v8.1)", GroupName = RATCHET_GROUP_NAME, Order = 17)]
+        [Display(Name = "16. Tolerancia Confirmación Swing (Ticks)", Description = "Ticks de margen respecto al swing para considerar superado el nivel (0 ticks por defecto v10.0)", GroupName = RATCHET_GROUP_NAME, Order = 17)]
         public int RatchetEarlySwingConfirmTicks { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "16b. Activar Aborto en Cuna (Anti-Muerte Súbita)", Description = "Detecta en las primeras barras (2 a 4) si el trade fracasó de inmediato con 2 velas consecutivas en contra y TEMA9 doblada, abortando con pérdida mínima (v8.3)", GroupName = RATCHET_GROUP_NAME, Order = 18)]
+        [Display(Name = "9. Activar Aborto en Cuna (Anti-Muerte Súbita)", Description = "v10.0 oficial = false (deja respirar el retest del Swing). true = detecta en 2 a 4 barras si hay 2 velas consecutivas en contra y TEMA9 doblada.", GroupName = LAB_GROUP_NAME, Order = 9)]
         public bool RatchetAbortoCunaEnabled { get; set; }
 
         [NinjaScriptProperty]
         [Range(2, 6)]
-        [Display(Name = "16c. Ventana Máxima Barras en Cuna", Description = "Ventana máxima de barras tras la entrada para evaluar el aborto en cuna (2 a 4 barras por defecto v8.3)", GroupName = RATCHET_GROUP_NAME, Order = 19)]
+        [Display(Name = "16c. Ventana Máxima Barras en Cuna", Description = "Ventana máxima de barras tras la entrada para evaluar el aborto en cuna (2 a 4 barras por defecto v10.0)", GroupName = RATCHET_GROUP_NAME, Order = 19)]
         public int RatchetCunaMaxBars { get; set; }
 
         [NinjaScriptProperty]
         [Range(1.0, 100.0)]
-        [Display(Name = "17. Profundidad Mínima Swing Zona 1 (%)", Description = "Filtro A: Porcentaje mínimo de penetración en Zona 1 (entre Banda 1.75 y Banda 3.5) que debe tener el Swing Low/High (15% por defecto v8.1). Asegura descuento institucional real.", GroupName = RATCHET_GROUP_NAME, Order = 20)]
+        [Display(Name = "17. Profundidad Mínima Swing Zona 1 (%)", Description = "Filtro A: Porcentaje mínimo de penetración en Zona 1 (entre Banda 1.75 y Banda 3.5) que debe tener el Swing Low/High (15% por defecto v10.0). Asegura descuento institucional real.", GroupName = RATCHET_GROUP_NAME, Order = 20)]
         public double RatchetMinSwingDepthPercent { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.0, 50.0)]
-        [Display(Name = "18. Separación Mínima EMA200 a Banda 1.75 (%)", Description = "Filtro B1: Separación mínima de la EMA 200 por fuera del canal pequeño 1.75 expresada como porcentaje del canal total (5% por defecto v8.1). Evita operar en compresión o choppiness.", GroupName = RATCHET_GROUP_NAME, Order = 21)]
+        [Display(Name = "18. Separación Mínima EMA200 a Banda 1.75 (%)", Description = "Filtro B1: Separación mínima de la EMA 200 por fuera del canal pequeño 1.75 expresada como porcentaje del canal total (5% por defecto v10.0). Evita operar en compresión o choppiness.", GroupName = RATCHET_GROUP_NAME, Order = 21)]
         public double RatchetEmaMinSeparationPercent { get; set; }
 
         [NinjaScriptProperty]
         [Range(-1.0, 1.0)]
-        [Display(Name = "19. Umbral Mínimo Pendiente EMA200", Description = "Filtro B2: Umbral mínimo de pendiente normalizada de la EMA 200 (>= +0.04 para Largos, <= -0.04 para Cortos por defecto v9.0). Descarta entradas en coma horizontal como las de 0.025.", GroupName = RATCHET_GROUP_NAME, Order = 22)]
+        [Display(Name = "19. Umbral Mínimo Pendiente EMA200", Description = "Filtro B2: Umbral mínimo de pendiente normalizada de la EMA 200 (>= +0.01 para Largos, <= -0.01 para Cortos por defecto v10.0).", GroupName = RATCHET_GROUP_NAME, Order = 22)]
         public double RatchetEmaMinSlopeThreshold { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.0, 2.0)]
-        [Display(Name = "20. Pendiente Mínima Inercia TEMA 9 (pts/barra)", Description = "Filtro Inercia TEMA 9: Inclinación mínima en puntos por barra de la media rápida desde el Swing Low/High (+0.67 en Long / -0.67 en Short por defecto v8.3). Descarta rebotes planos sin fuerza.", GroupName = RATCHET_GROUP_NAME, Order = 23)]
+        [Display(Name = "20. Pendiente Mínima Inercia TEMA 9 (pts/barra)", Description = "Filtro Inercia TEMA 9: Inclinación mínima en puntos por barra de la media rápida desde el Swing Low/High (+0.67 en Long / -0.67 en Short por defecto v10.0). Descarta rebotes planos sin fuerza.", GroupName = RATCHET_GROUP_NAME, Order = 23)]
         public double RatchetMinTemaSlope { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "21. Peldaño Estricto Vela 4 (Ambos Extremos)", Description = "Si es True, exige peldaño estricto con ambos extremos. Si es False (por defecto v8.3), solo exige quiebre direccional (High >= High[1] en Largos, Low <= Low[1] en Cortos) permitiendo mechas contrarias.", GroupName = RATCHET_GROUP_NAME, Order = 24)]
+        [Display(Name = "21. Peldaño Estricto Vela 4 (Ambos Extremos)", Description = "Si es True, exige peldaño estricto con ambos extremos. Si es False (por defecto v10.0), solo exige quiebre direccional (High >= High[1] en Largos, Low <= Low[1] en Cortos) permitiendo mechas contrarias.", GroupName = RATCHET_GROUP_NAME, Order = 24)]
         public bool RatchetStrictPeldanoEnabled { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "22. Exigir Entrada Antes de Línea Media (Solo Descuento)", Description = "Si es True (por defecto), prohíbe compras por encima de la Línea Media y ventas por debajo de ella, asegurando operar siempre con descuento institucional y eliminando trampas de liquidez (v8.3)", GroupName = RATCHET_GROUP_NAME, Order = 25)]
+        [Display(Name = "22. Exigir Entrada Antes de Línea Media (Solo Descuento)", Description = "Si es True (por defecto), prohíbe compras por encima de la Línea Media y ventas por debajo de ella (salvo Zona Media activa en v10.0), asegurando operar con descuento institucional.", GroupName = RATCHET_GROUP_NAME, Order = 25)]
         public bool RatchetRequireOriginZoneOnly { get; set; }
 
         [NinjaScriptProperty]
         [Range(6, 50)]
-        [Display(Name = "23. Meta El Cajero 1-2 Contratos (Ticks)", Description = "Objetivo TP Limit exacto para El Cajero cuando se opera con 1 o 2 contratos (18 ticks = +$22.50 USD MES / +$225 ES por defecto v9.0). En 1 contrato cierra el 100%; en 2 contratos libera al 2do hacia Banda 3.5.", GroupName = RATCHET_GROUP_NAME, Order = 26)]
+        [Display(Name = "23. Meta El Cajero 1-2 Contratos (Ticks)", Description = "Objetivo TP Limit fallback para El Cajero cuando se opera con 1 o 2 contratos (18 ticks por defecto v10.0 si Banda Azul 1.75 está apagada). En 1 contrato cierra el 100%; en 2 contratos libera al 2do hacia Banda 3.5.", GroupName = RATCHET_GROUP_NAME, Order = 26)]
         public int RatchetCajeroTargetTicks { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "24. Activar Break-Even Global tras C1", Description = "v9.0: Al cobrar C1 (El Cajero), mueve automáticamente el SL de los contratos restantes (C2/C3) al nivel donde el trade completo no pierde dinero (~$0 o verde), manteniendo colchón de aire.", GroupName = RATCHET_GROUP_NAME, Order = 27)]
+        [Display(Name = "24. Activar Break-Even Global tras C1", Description = "v10.0: Al cobrar C1 (El Cajero), mueve automáticamente el SL de los contratos restantes (C2/C3) al nivel donde el trade completo no pierde dinero (~$0 o verde), manteniendo colchón de aire.", GroupName = RATCHET_GROUP_NAME, Order = 27)]
         public bool RatchetGlobalBeEnabled { get; set; }
 
         [NinjaScriptProperty]
@@ -5230,7 +5230,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int RatchetBeMaxCushionTicks { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "27. Orden Stop Loss Real en Broker (v9.0)", Description = "v9.0: Coloca una orden Stop Loss física real en el broker (SetStopLoss) desde la entrada para evitar deslizamientos intra-vela como los cierres OnBarClose.", GroupName = RATCHET_GROUP_NAME, Order = 30)]
+        [Display(Name = "27. Orden Stop Loss Real en Broker (v10.0)", Description = "v10.0: Coloca una orden Stop Loss física real en el broker (SetStopLoss) desde la entrada para evitar deslizamientos intra-vela como los cierres OnBarClose.", GroupName = RATCHET_GROUP_NAME, Order = 30)]
         public bool RatchetUseBrokerStopOrder { get; set; }
         #endregion
 
