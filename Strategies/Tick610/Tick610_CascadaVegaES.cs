@@ -25,7 +25,7 @@ using NinjaTrader.NinjaScript.DrawingTools;
 // =========================================================================================================
 // ESTRATEGIA: Tick610_CascadaVegaES - "Cascada Vega ES/MES"
 // Desarrollado con Mentoría Cuantitativa Institucional para Gráficas de 610 Ticks en Futuros ES / MES.
-// VERSIÓN: 10.1 - Cascada Vega ES/MES [v10.1 Oficial Congelada: 3 Contratos Moderno (C1 Banda 1.75 + BE Global + C2 Banda 3.5 + C3 Choke) + WaitBar5 + Zona Media]
+// VERSIÓN: 10.2 - Cascada Vega ES/MES [v10.1 Congelada + Switches Pendiente Línea Media (Midline) graduable en Ratchet]
 //
 // LOS ASES ACTIVOS:
 //   1. As 4: [Cascada]   - El Tren Bala Institucional con Entrada Rápida Pura
@@ -60,7 +60,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         #region Variables y Enumeraciones
 
         // === CONSTANTES GLOBALES DE VERSIÓN Y ARQUITECTURA ===
-        public const string STRATEGY_VERSION = "10.1";
+        public const string STRATEGY_VERSION = "10.2";
         public const string LAB_GROUP_NAME   = "00. Laboratorio / Switches A-B";
         public const string RATCHET_GROUP_NAME = "06. As 3: Ratchet v10.1";
 
@@ -362,6 +362,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RatchetC1TpAtBand175                        = true;
                 RatchetC1MfeBeEnabled                       = false;
                 RatchetModern3ContractsMode                 = true;   // v10.1 Oficial: 3 Ctos independientes (_C1 1.75 + BE Global + _C2 3.5 + _C3 Choke)
+                // v10.2 Switch de Pendiente Línea Media (false por defecto = 100% paridad con v10.1)
+                RatchetBlockOppositeMidlineEnabled          = false;
+                RatchetMidlineSlopeTolerance                = 0.0;
 
                 // Parámetros del As 4: Cascada (Cazador de Rápidos por Pendiente Normalizada + Candado Suelo $50)
                 CascadaEnabled                              = true;   // Activar As 4 Cascada Surfer (v10.0)
@@ -1458,6 +1461,22 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         /// <summary>
+        /// Evalúa si la pendiente normalizada de la Línea Media (Midline) cumple el filtro A/B.
+        /// tol == 0 exige pendiente estrictamente a favor (> 0 en Long, < 0 en Short); tol > 0 tolera hasta +/-tol.
+        /// </summary>
+        private bool PassesRatchetMidlineSlopeFilter(bool isLong, double normSlope)
+        {
+            if (!RatchetBlockOppositeMidlineEnabled)
+                return true;
+
+            double tol = Math.Max(0.0, RatchetMidlineSlopeTolerance);
+            if (tol <= 0.0)
+                return isLong ? (normSlope > 0.0) : (normSlope < 0.0);
+
+            return isLong ? (normSlope >= -tol) : (normSlope <= tol);
+        }
+
+        /// <summary>
         /// Valida Zona respecto a Línea Blanca (Midline), bloqueo de choque pegado a Midline (#midline-cerca)
         /// y pista mínima libre hasta Banda Grande 3.5 para Ratchet v9.1.
         /// </summary>
@@ -1701,6 +1720,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                     Time[0], STRATEGY_VERSION, zoneRejectReason, radiografiaLog));
                 return;
             }
+            if (!PassesRatchetMidlineSlopeFilter(true, normSlope))
+            {
+                Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Pendiente Línea Media en contra ({2:+0.0000;-0.0000;0.0000}, mín permitido >= {3:+0.0000;-0.0000;0.0000}).\n>>> RADIOGRAFÍA: {4}",
+                    Time[0], STRATEGY_VERSION, normSlope, -Math.Max(0.0, RatchetMidlineSlopeTolerance), radiografiaLog));
+                return;
+            }
             ratchetStartingZone = computedZone;
 
             // ¡GATILLO A MERCADO SIN MIEDO!
@@ -1907,6 +1932,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: {2}\n>>> RADIOGRAFÍA: {3}",
                     Time[0], STRATEGY_VERSION, zoneRejectReason, radiografiaLogShort));
+                return;
+            }
+            if (!PassesRatchetMidlineSlopeFilter(false, normSlope))
+            {
+                Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Pendiente Línea Media en contra ({2:+0.0000;-0.0000;0.0000}, máx permitido <= {3:+0.0000;-0.0000;0.0000}).\n>>> RADIOGRAFÍA: {4}",
+                    Time[0], STRATEGY_VERSION, normSlope, Math.Max(0.0, RatchetMidlineSlopeTolerance), radiografiaLogShort));
                 return;
             }
             ratchetStartingZone = computedZone;
@@ -4876,6 +4907,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool RatchetModern3ContractsMode { get; set; }
 
         [NinjaScriptProperty]
+        [Display(Name = "11. Bloquear Pendiente Midline en Contra", Description = "v10.2: false = paridad v10.1 (ignora pendiente de Línea Media al entrar). true = bloquea entradas si Línea Media está inclinada en contra según la tolerancia.", GroupName = LAB_GROUP_NAME, Order = 11)]
+        public bool RatchetBlockOppositeMidlineEnabled { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0.0, 0.5)]
+        [Display(Name = "12. Tolerancia Pendiente Midline (0=Estricto)", Description = "Solo si switch 11 está activo: 0 = exige pendiente estrictamente a favor (>0 Long / <0 Short). >0 (ej. 0.02 o 0.03) tolera pendiente casi plana y bloquea solo si está muy inclinada en contra.", GroupName = LAB_GROUP_NAME, Order = 12)]
+        public double RatchetMidlineSlopeTolerance { get; set; }
+
+        [NinjaScriptProperty]
         [Display(Name = "Versión", GroupName = "01. Información", Order = 1)]
         [ReadOnly(true)]
         public string Version
@@ -5506,6 +5546,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 { "RatchetC1TpAtBand175", RatchetC1TpAtBand175 },
                 { "RatchetC1MfeBeEnabled", RatchetC1MfeBeEnabled },
                 { "RatchetModern3ContractsMode", RatchetModern3ContractsMode },
+                { "RatchetBlockOppositeMidlineEnabled", RatchetBlockOppositeMidlineEnabled },
+                { "RatchetMidlineSlopeTolerance", RatchetMidlineSlopeTolerance },
                 { "CascadaModoOperativo", CascadaModoOperativo.ToString() },
                 { "CascadaStartTime", CascadaStartTime },
                 { "CascadaSlopeTriggerThreshold", CascadaSlopeTriggerThreshold }
