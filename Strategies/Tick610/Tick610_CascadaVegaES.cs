@@ -89,6 +89,22 @@ namespace NinjaTrader.NinjaScript.Strategies
             WaitBar5_V4V5
         }
 
+        // === ENUMERACIÓN DE FILTRO BARRA 4 VS LÍNEA MEDIA (Switch 13 - v10.2) ===
+        public enum RatchetBar4MidlineModeEnum
+        {
+            [Description("0. Off (Paridad v10.1)")]
+            Desactivado,
+
+            [Description("1. Estricto (Barra 4 antes de Midline)")]
+            Estricto_AntesDeMidline,
+
+            [Description("2. Excepción si Tren Limpio V1..V4 (mismo color)")]
+            Excepcion_TrenV1aV4,
+
+            [Description("3. Excepción si Cruce Parcial (Barra 4 abrió antes de Midline)")]
+            Excepcion_CruceParcialV4
+        }
+
         // === ENUMERACIÓN DE MODO OPERATIVO DE CASCADA v7.0 ===
         public enum CascadaModoEnum
         {
@@ -362,10 +378,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RatchetC1TpAtBand175                        = true;
                 RatchetC1MfeBeEnabled                       = false;
                 RatchetModern3ContractsMode                 = true;   // v10.1 Oficial: 3 Ctos independientes (_C1 1.75 + BE Global + _C2 3.5 + _C3 Choke)
-                // v10.2 Switches de Línea Media (false por defecto = 100% paridad con v10.1)
+                // v10.2 Switches de Línea Media (false / Desactivado por defecto = 100% paridad con v10.1)
                 RatchetBlockOppositeMidlineEnabled          = false;
                 RatchetMidlineSlopeTolerance                = 0.0;
-                RatchetRequireBar4BeforeMidline             = false;
+                RatchetBar4MidlineMode                      = RatchetBar4MidlineModeEnum.Desactivado;
 
                 // Parámetros del As 4: Cascada (Cazador de Rápidos por Pendiente Normalizada + Candado Suelo $50)
                 CascadaEnabled                              = true;   // Activar As 4 Cascada Surfer (v10.0)
@@ -1478,6 +1494,44 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         /// <summary>
+        /// Evalúa Switch 13 (v10.2): en modo WaitBar5_V4V5 decide si Barra 4 puede pre-armar Barra 5
+        /// cuando Close[0] ya cruzó keltnerBig.Midline[0].
+        /// </summary>
+        private bool PassesRatchetBar4MidlineRule(bool isLong, int strength, double midline, out string rejectReason)
+        {
+            rejectReason = string.Empty;
+            if (RatchetBar4MidlineMode == RatchetBar4MidlineModeEnum.Desactivado)
+                return true;
+
+            bool crossedMidline = isLong ? (Close[0] > midline) : (Close[0] < midline);
+            if (!crossedMidline)
+                return true;
+
+            switch (RatchetBar4MidlineMode)
+            {
+                case RatchetBar4MidlineModeEnum.Excepcion_TrenV1aV4:
+                    // Si V1..V4 vienen todas seguidas del mismo color a favor, permitimos armar V5 aunque haya cruzado Midline
+                    if (AreRecentCandlesInDirection(isLong, Math.Max(1, strength)))
+                        return true;
+                    rejectReason = string.Format("Barra 4 cruzó Midline ({0:F2} vs {1:F2}) y no hay tren limpio V1..V{2} del mismo color.", Close[0], midline, Math.Max(1, strength));
+                    return false;
+
+                case RatchetBar4MidlineModeEnum.Excepcion_CruceParcialV4:
+                    // Permitimos armar V5 solo si el cuerpo de Barra 4 nació antes/sobre la Midline (la está atravesando, no despegada completa)
+                    bool openedBeforeMidline = isLong ? (Open[0] <= midline) : (Open[0] >= midline);
+                    if (openedBeforeMidline)
+                        return true;
+                    rejectReason = string.Format("Barra 4 nació y cerró completa al otro lado de Midline (Open {0:F2}, Close {1:F2} vs Midline {2:F2}).", Open[0], Close[0], midline);
+                    return false;
+
+                case RatchetBar4MidlineModeEnum.Estricto_AntesDeMidline:
+                default:
+                    rejectReason = string.Format("Barra 4 ya cruzó Línea Media ({0:F2} vs {1:F2}). Pre-armado de Barra 5 cancelado (Switch 13).", Close[0], midline);
+                    return false;
+            }
+        }
+
+        /// <summary>
         /// Valida Zona respecto a Línea Blanca (Midline), bloqueo de choque pegado a Midline (#midline-cerca)
         /// y pista mínima libre hasta Banda Grande 3.5 para Ratchet v9.1.
         /// </summary>
@@ -1665,11 +1719,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (Close[0] > keltnerBig.Upper[0] || !PassesRatchetCandleRule(true, strength, false))
                     return;
 
-                // v10.2 (Switch 13): Si Barra 4 ya cruzó por encima de la Línea Media blanca, abortamos antes de armar Barra 5
-                if (RatchetRequireBar4BeforeMidline && Close[0] > keltnerBig.Midline[0])
+                // v10.2 (Switch 13): Evalúa posición de Barra 4 vs Línea Media según modo seleccionado
+                string bar4MidlineRejectReason;
+                if (!PassesRatchetBar4MidlineRule(true, strength, keltnerBig.Midline[0], out bar4MidlineRejectReason))
                 {
-                    Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Barra 4 ya cruzó Línea Media ({2:F2} > {3:F2}). Pre-armado de Barra 5 cancelado (Switch 13).\n>>> RADIOGRAFÍA: {4}",
-                        Time[0], STRATEGY_VERSION, Close[0], keltnerBig.Midline[0], radiografiaLog));
+                    Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: {2} (Switch 13: {3})\n>>> RADIOGRAFÍA: {4}",
+                        Time[0], STRATEGY_VERSION, bar4MidlineRejectReason, RatchetBar4MidlineMode, radiografiaLog));
                     return;
                 }
 
@@ -1887,11 +1942,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (Close[0] < keltnerBig.Lower[0] || !PassesRatchetCandleRule(false, strength, false))
                     return;
 
-                // v10.2 (Switch 13): Si Barra 4 ya cruzó por debajo de la Línea Media blanca, abortamos antes de armar Barra 5
-                if (RatchetRequireBar4BeforeMidline && Close[0] < keltnerBig.Midline[0])
+                // v10.2 (Switch 13): Evalúa posición de Barra 4 vs Línea Media según modo seleccionado
+                string bar4MidlineRejectReasonShort;
+                if (!PassesRatchetBar4MidlineRule(false, strength, keltnerBig.Midline[0], out bar4MidlineRejectReasonShort))
                 {
-                    Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Barra 4 ya cruzó Línea Media ({2:F2} < {3:F2}). Pre-armado de Barra 5 cancelado (Switch 13).\n>>> RADIOGRAFÍA: {4}",
-                        Time[0], STRATEGY_VERSION, Close[0], keltnerBig.Midline[0], radiografiaLogShort));
+                    Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: {2} (Switch 13: {3})\n>>> RADIOGRAFÍA: {4}",
+                        Time[0], STRATEGY_VERSION, bar4MidlineRejectReasonShort, RatchetBar4MidlineMode, radiografiaLogShort));
                     return;
                 }
 
@@ -4933,8 +4989,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double RatchetMidlineSlopeTolerance { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "13. Exigir Barra 4 Antes de Midline", Description = "v10.2: false = paridad v10.1 (solo valida zona en Barra 5). true = en WaitBar5_V4V5 exige que Barra 4 no haya cruzado la Línea Media blanca (<= Midline en Long / >= Midline en Short) antes de armar Barra 5.", GroupName = LAB_GROUP_NAME, Order = 13)]
-        public bool RatchetRequireBar4BeforeMidline { get; set; }
+        [Display(Name = "13. Filtro Barra 4 vs Midline (WaitBar5)", Description = "v10.2: Desactivado = paridad v10.1. Estricto = bloquea si Close[0] cruzó Midline. Excepcion_TrenV1aV4 = permite cruzar si V1..V4 son todas del mismo color. Excepcion_CruceParcialV4 = permite cruzar si Barra 4 abrió antes o sobre la Midline.", GroupName = LAB_GROUP_NAME, Order = 13)]
+        public RatchetBar4MidlineModeEnum RatchetBar4MidlineMode { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "Versión", GroupName = "01. Información", Order = 1)]
@@ -5569,7 +5625,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 { "RatchetModern3ContractsMode", RatchetModern3ContractsMode },
                 { "RatchetBlockOppositeMidlineEnabled", RatchetBlockOppositeMidlineEnabled },
                 { "RatchetMidlineSlopeTolerance", RatchetMidlineSlopeTolerance },
-                { "RatchetRequireBar4BeforeMidline", RatchetRequireBar4BeforeMidline },
+                { "RatchetBar4MidlineMode", RatchetBar4MidlineMode.ToString() },
                 { "CascadaModoOperativo", CascadaModoOperativo.ToString() },
                 { "CascadaStartTime", CascadaStartTime },
                 { "CascadaSlopeTriggerThreshold", CascadaSlopeTriggerThreshold }
