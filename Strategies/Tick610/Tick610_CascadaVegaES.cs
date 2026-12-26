@@ -89,22 +89,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             WaitBar5_V4V5
         }
 
-        // === ENUMERACIÓN DE FILTRO BARRA 4 VS LÍNEA MEDIA (Switch 13 - v10.2) ===
-        public enum RatchetBar4MidlineModeEnum
-        {
-            [Description("0. Off (Paridad v10.1)")]
-            Desactivado,
-
-            [Description("1. Estricto (Barra 4 antes de Midline)")]
-            Estricto_AntesDeMidline,
-
-            [Description("2. Excepción si Tren Limpio V1..V4 (mismo color)")]
-            Excepcion_TrenV1aV4,
-
-            [Description("3. Excepción si Cruce Parcial (Barra 4 abrió antes de Midline)")]
-            Excepcion_CruceParcialV4
-        }
-
         // === ENUMERACIÓN DE MODO OPERATIVO DE CASCADA v7.0 ===
         public enum CascadaModoEnum
         {
@@ -378,10 +362,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RatchetC1TpAtBand175                        = true;
                 RatchetC1MfeBeEnabled                       = false;
                 RatchetModern3ContractsMode                 = true;   // v10.1 Oficial: 3 Ctos independientes (_C1 1.75 + BE Global + _C2 3.5 + _C3 Choke)
-                // v10.2 Switches de Línea Media (false / Desactivado por defecto = 100% paridad con v10.1)
-                RatchetBlockOppositeMidlineEnabled          = false;
-                RatchetMidlineSlopeTolerance                = 0.0;
-                RatchetBar4MidlineMode                      = RatchetBar4MidlineModeEnum.Desactivado;
+                RatchetBar4TrenV1aV4Enabled                 = true;   // v10.2 Oficial: si Barra 4 cruzó Midline, exige tren limpio V1..V4 del mismo color para armar Barra 5
 
                 // Parámetros del As 4: Cascada (Cazador de Rápidos por Pendiente Normalizada + Candado Suelo $50)
                 CascadaEnabled                              = true;   // Activar As 4 Cascada Surfer (v10.0)
@@ -1478,57 +1459,25 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         /// <summary>
-        /// Evalúa si la pendiente normalizada de la Línea Media (Midline) cumple el filtro A/B.
-        /// tol == 0 exige pendiente estrictamente a favor (> 0 en Long, < 0 en Short); tol > 0 tolera hasta +/-tol.
+        /// v10.2 Oficial (Switch 11): En modo WaitBar5_V4V5, si Barra 4 aún no cruzó la Línea Media blanca
+        /// arma Barra 5 normal; si ya la cruzó, exige tren limpio V1..V4 del mismo color sin velas contrarias.
         /// </summary>
-        private bool PassesRatchetMidlineSlopeFilter(bool isLong, double normSlope)
-        {
-            if (!RatchetBlockOppositeMidlineEnabled)
-                return true;
-
-            double tol = Math.Max(0.0, RatchetMidlineSlopeTolerance);
-            if (tol <= 0.0)
-                return isLong ? (normSlope > 0.0) : (normSlope < 0.0);
-
-            return isLong ? (normSlope >= -tol) : (normSlope <= tol);
-        }
-
-        /// <summary>
-        /// Evalúa Switch 13 (v10.2): en modo WaitBar5_V4V5 decide si Barra 4 puede pre-armar Barra 5
-        /// cuando Close[0] ya cruzó keltnerBig.Midline[0].
-        /// </summary>
-        private bool PassesRatchetBar4MidlineRule(bool isLong, int strength, double midline, out string rejectReason)
+        private bool PassesRatchetBar4MidlineTrenRule(bool isLong, int strength, double midline, out string rejectReason)
         {
             rejectReason = string.Empty;
-            if (RatchetBar4MidlineMode == RatchetBar4MidlineModeEnum.Desactivado)
+            if (!RatchetBar4TrenV1aV4Enabled)
                 return true;
 
             bool crossedMidline = isLong ? (Close[0] > midline) : (Close[0] < midline);
             if (!crossedMidline)
                 return true;
 
-            switch (RatchetBar4MidlineMode)
-            {
-                case RatchetBar4MidlineModeEnum.Excepcion_TrenV1aV4:
-                    // Si V1..V4 vienen todas seguidas del mismo color a favor, permitimos armar V5 aunque haya cruzado Midline
-                    if (AreRecentCandlesInDirection(isLong, Math.Max(1, strength)))
-                        return true;
-                    rejectReason = string.Format("Barra 4 cruzó Midline ({0:F2} vs {1:F2}) y no hay tren limpio V1..V{2} del mismo color.", Close[0], midline, Math.Max(1, strength));
-                    return false;
+            if (AreRecentCandlesInDirection(isLong, Math.Max(1, strength)))
+                return true;
 
-                case RatchetBar4MidlineModeEnum.Excepcion_CruceParcialV4:
-                    // Permitimos armar V5 solo si el cuerpo de Barra 4 nació antes/sobre la Midline (la está atravesando, no despegada completa)
-                    bool openedBeforeMidline = isLong ? (Open[0] <= midline) : (Open[0] >= midline);
-                    if (openedBeforeMidline)
-                        return true;
-                    rejectReason = string.Format("Barra 4 nació y cerró completa al otro lado de Midline (Open {0:F2}, Close {1:F2} vs Midline {2:F2}).", Open[0], Close[0], midline);
-                    return false;
-
-                case RatchetBar4MidlineModeEnum.Estricto_AntesDeMidline:
-                default:
-                    rejectReason = string.Format("Barra 4 ya cruzó Línea Media ({0:F2} vs {1:F2}). Pre-armado de Barra 5 cancelado (Switch 13).", Close[0], midline);
-                    return false;
-            }
+            rejectReason = string.Format("Barra 4 cruzó Midline ({0:F2} vs {1:F2}) y no hay tren limpio V1..V{2} del mismo color.",
+                Close[0], midline, Math.Max(1, strength));
+            return false;
         }
 
         /// <summary>
@@ -1719,12 +1668,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (Close[0] > keltnerBig.Upper[0] || !PassesRatchetCandleRule(true, strength, false))
                     return;
 
-                // v10.2 (Switch 13): Evalúa posición de Barra 4 vs Línea Media según modo seleccionado
+                // v10.2 Oficial (Switch 11): Si Barra 4 cruzó Midline, exige tren limpio V1..V4 del mismo color
                 string bar4MidlineRejectReason;
-                if (!PassesRatchetBar4MidlineRule(true, strength, keltnerBig.Midline[0], out bar4MidlineRejectReason))
+                if (!PassesRatchetBar4MidlineTrenRule(true, strength, keltnerBig.Midline[0], out bar4MidlineRejectReason))
                 {
-                    Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: {2} (Switch 13: {3})\n>>> RADIOGRAFÍA: {4}",
-                        Time[0], STRATEGY_VERSION, bar4MidlineRejectReason, RatchetBar4MidlineMode, radiografiaLog));
+                    Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: {2} (Switch 11)\n>>> RADIOGRAFÍA: {3}",
+                        Time[0], STRATEGY_VERSION, bar4MidlineRejectReason, radiografiaLog));
                     return;
                 }
 
@@ -1782,12 +1731,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: {2}\n>>> RADIOGRAFÍA: {3}",
                     Time[0], STRATEGY_VERSION, zoneRejectReason, radiografiaLog));
-                return;
-            }
-            if (!PassesRatchetMidlineSlopeFilter(true, normSlope))
-            {
-                Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (LARGO)]\n>>> MOTIVO: Pendiente Línea Media en contra ({2:+0.0000;-0.0000;0.0000}, mín permitido >= {3:+0.0000;-0.0000;0.0000}).\n>>> RADIOGRAFÍA: {4}",
-                    Time[0], STRATEGY_VERSION, normSlope, -Math.Max(0.0, RatchetMidlineSlopeTolerance), radiografiaLog));
                 return;
             }
             ratchetStartingZone = computedZone;
@@ -1942,12 +1885,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (Close[0] < keltnerBig.Lower[0] || !PassesRatchetCandleRule(false, strength, false))
                     return;
 
-                // v10.2 (Switch 13): Evalúa posición de Barra 4 vs Línea Media según modo seleccionado
+                // v10.2 Oficial (Switch 11): Si Barra 4 cruzó Midline, exige tren limpio V1..V4 del mismo color
                 string bar4MidlineRejectReasonShort;
-                if (!PassesRatchetBar4MidlineRule(false, strength, keltnerBig.Midline[0], out bar4MidlineRejectReasonShort))
+                if (!PassesRatchetBar4MidlineTrenRule(false, strength, keltnerBig.Midline[0], out bar4MidlineRejectReasonShort))
                 {
-                    Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: {2} (Switch 13: {3})\n>>> RADIOGRAFÍA: {4}",
-                        Time[0], STRATEGY_VERSION, bar4MidlineRejectReasonShort, RatchetBar4MidlineMode, radiografiaLogShort));
+                    Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: {2} (Switch 11)\n>>> RADIOGRAFÍA: {3}",
+                        Time[0], STRATEGY_VERSION, bar4MidlineRejectReasonShort, radiografiaLogShort));
                     return;
                 }
 
@@ -2005,12 +1948,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: {2}\n>>> RADIOGRAFÍA: {3}",
                     Time[0], STRATEGY_VERSION, zoneRejectReason, radiografiaLogShort));
-                return;
-            }
-            if (!PassesRatchetMidlineSlopeFilter(false, normSlope))
-            {
-                Print(string.Format("{0} - [CASCADA_VEGA v{1} | FILTRO DESCARTADO (CORTO)]\n>>> MOTIVO: Pendiente Línea Media en contra ({2:+0.0000;-0.0000;0.0000}, máx permitido <= {3:+0.0000;-0.0000;0.0000}).\n>>> RADIOGRAFÍA: {4}",
-                    Time[0], STRATEGY_VERSION, normSlope, Math.Max(0.0, RatchetMidlineSlopeTolerance), radiografiaLogShort));
                 return;
             }
             ratchetStartingZone = computedZone;
@@ -4980,17 +4917,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool RatchetModern3ContractsMode { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "11. Bloquear Pendiente Midline en Contra", Description = "v10.2: false = paridad v10.1 (ignora pendiente de Línea Media al entrar). true = bloquea entradas si Línea Media está inclinada en contra según la tolerancia.", GroupName = LAB_GROUP_NAME, Order = 11)]
-        public bool RatchetBlockOppositeMidlineEnabled { get; set; }
-
-        [NinjaScriptProperty]
-        [Range(0.0, 0.5)]
-        [Display(Name = "12. Tolerancia Pendiente Midline (0=Estricto)", Description = "Solo si switch 11 está activo: 0 = exige pendiente estrictamente a favor (>0 Long / <0 Short). >0 (ej. 0.02 o 0.03) tolera pendiente casi plana y bloquea solo si está muy inclinada en contra.", GroupName = LAB_GROUP_NAME, Order = 12)]
-        public double RatchetMidlineSlopeTolerance { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "13. Filtro Barra 4 vs Midline (WaitBar5)", Description = "v10.2: Desactivado = paridad v10.1. Estricto = bloquea si Close[0] cruzó Midline. Excepcion_TrenV1aV4 = permite cruzar si V1..V4 son todas del mismo color. Excepcion_CruceParcialV4 = permite cruzar si Barra 4 abrió antes o sobre la Midline.", GroupName = LAB_GROUP_NAME, Order = 13)]
-        public RatchetBar4MidlineModeEnum RatchetBar4MidlineMode { get; set; }
+        [Display(Name = "11. Exigir Tren V1..V4 si Barra 4 Cruza Midline", Description = "v10.2 oficial = true: en modo Barra 5, si Barra 4 ya cruzó keltnerBig.Midline exige tren limpio V1..V4 del mismo color. false = paridad v10.1.", GroupName = LAB_GROUP_NAME, Order = 11)]
+        public bool RatchetBar4TrenV1aV4Enabled { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "Versión", GroupName = "01. Información", Order = 1)]
@@ -5623,9 +5551,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 { "RatchetC1TpAtBand175", RatchetC1TpAtBand175 },
                 { "RatchetC1MfeBeEnabled", RatchetC1MfeBeEnabled },
                 { "RatchetModern3ContractsMode", RatchetModern3ContractsMode },
-                { "RatchetBlockOppositeMidlineEnabled", RatchetBlockOppositeMidlineEnabled },
-                { "RatchetMidlineSlopeTolerance", RatchetMidlineSlopeTolerance },
-                { "RatchetBar4MidlineMode", RatchetBar4MidlineMode.ToString() },
+                { "RatchetBar4TrenV1aV4Enabled", RatchetBar4TrenV1aV4Enabled },
                 { "CascadaModoOperativo", CascadaModoOperativo.ToString() },
                 { "CascadaStartTime", CascadaStartTime },
                 { "CascadaSlopeTriggerThreshold", CascadaSlopeTriggerThreshold }

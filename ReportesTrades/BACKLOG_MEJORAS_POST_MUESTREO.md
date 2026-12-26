@@ -215,3 +215,27 @@ Validación trimestral completa en `MES 12-26` (`09/15/2026 -> 12/11/2026`, `Tic
 - **Prueba A (`4` velas, `ADX <= 32`, `BE+2tk en Midline`, Target `Banda 3.5`):** [`NinjaTrader Grid 2026-12-25 07-36 PM.csv`](../ReportesTrades/NinjaTrader%20Grid%202026-12-25%2007-36%20PM.csv) → `83` trades | `51.8%` WR (`36` salidas BE `+$1.20`) | PF `0.62` | **`-$375.40`** | MaxDD `-$385.45`
 - **Prueba B (`WaitBar5 V4+V5`, `ADX Bajando`, sin BE Midline, Target `Banda 1.75`):** [`NinjaTrader Grid 2026-12-25 07-39 PM.csv`](../ReportesTrades/NinjaTrader%20Grid%202026-12-25%2007-39%20PM.csv) → `29` trades | `34.5%` WR (`10/29`) | PF `0.57` | **`-$275.20`** | MaxDD `-$289.55`
 - **Conclusión y Decisión:** Operar giros sistemáticos **contra `EMA 200`** destruye expectativa matemática (`PF ~0.60`), confirmando que el blindaje macro de `EMA 200` en `Ratchet` es la regla correcta. Se revierte `Tick610_CascadaVegaES.cs` limpiamente a **`cascada-v10.1`** congelada.
+
+
+---
+
+## 9. Estudio Año Completo 2026 & Sellado `Tick610_CascadaVegaES v10.2` (2026-12-26)
+
+### Validación Anual 2026 (`01/02/2026 -> 12/23/2026`: `MES 03-26`, `06-26`, `09-26`, `12-26`, `03-27`, RTH, `$1.30`/lado)
+| Variante probada | Campañas (Legs) | WR | PnL Neto | PF | MaxDD Anual | Veredicto |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Base `v10.1` (`11=F, 13=F`)** | 131 (311) | 46.6% | `+$1,630.70` | 1.51 | `-$747.40` | Referencia anterior |
+| **`11=T, 13=F`** *(Pendiente Midline = 0.0)* | 81 (167) | 45.7% | `+$1,059.15` | 1.70 | `-$615.50` | **Descartada** (recorta a la mitad `Q4`: `+$2,094 -> +$1,057`) |
+| **`11=F, 13=T`** *(Estricto V4 antes Midline)* | 107 (251) | 45.8% | `+$1,127.45` | 1.40 | `-$1,092.20` | **Descartada** (mata `5` ganadoras en `Q3`: `-$322 -> -$685`) |
+| **`11=T, 13=T`** *(Ambos activos)* | 56 (100) | 41.1% | `+$72.50` | 1.06 | `-$853.75` | **Descartada** (se contradicen en timing) |
+| **`Exc_CruceParcialV4`** *(Open V4 antes Midline)* | 125 (295) | 45.6% | `+$1,380.25` | 1.43 | `-$930.80` | **Descartada** |
+| **`Exc_TrenV1aV4` → Sellada `v10.2`** | **125 (295)** | **46.4%** | **`+$1,631.50`** | **1.54** | `-$832.90` | **OFICIAL `v10.2`** (`Q4 +$2,252.30`, PF `4.07`, MaxDD `-$172.80`) |
+
+### Cambios Sellados en `Tick610_CascadaVegaES v10.2`
+- Removidos switches experimentales descartados (`RatchetBlockOppositeMidlineEnabled`, `RatchetMidlineSlopeTolerance`, `Estricto_AntesDeMidline`, `Excepcion_CruceParcialV4` y `RatchetBar4MidlineModeEnum`).
+- Switch `11` simplificado a booleano oficial **`RatchetBar4TrenV1aV4Enabled = true`** (`11. Exigir Tren V1..V4 si Barra 4 Cruza Midline`): en modo `WaitBar5_V4V5`, si Barra 4 cruzó `keltnerBig.Midline[0]`, exige tren limpio `V1..V4` del mismo color (eliminó entradas sucias como `11/20 -$93.90` y `12/15 -$93.90` conservando `11/17 +$163.60`, `11/04 +$126.10`, `10/01 +$86.10`).
+
+### Diagnóstico Abierto ("Elefante en la Habitación": `Q1–Q3 -$620.80` vs `Q4 +$2,252.30`)
+1. **Asimetría `Ratchet Long` vs `Ratchet Short` en `Q1–Q3`:** `Ratchet Long` cerró `-$24.75` (`26` camps, `42.3%`), mientras **`Ratchet Short` perdió `-$601.15` (`34` camps, `35.3%`, incluyendo `12` de los `16` Stop-Loss completos de `-$93.90`)**.
+2. **Franja `10:00 – 10:30 AM` en `Q1–Q3`:** `38` campañas (`34.2%` WR) perdieron **`-$568.20`** (vs `+$429.35` en `Q4`).
+3. **`8` perdedoras tras `MFE >= $22.50` (`+18tk`) en `Q1–Q3`:** el precio recorrió `+16` a `+28` ticks a favor antes de revertirse sin tocar `Banda 1.75` o cayendo en `Asfixia`/`SwingPrematuro`.
