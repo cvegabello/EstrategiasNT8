@@ -206,3 +206,12 @@ Validación trimestral completa en `MES 12-26` (`09/15/2026 -> 12/11/2026`, `Tic
 - **`MES 03-27` (`12/14/2026 -> 12/24/2026`):** [`NinjaTrader Grid 2026-12-25 07-11 PM.csv`](../ReportesTrades/NinjaTrader%20Grid%202026-12-25%2007-11%20PM.csv) → `5` campañas (`15` patas) | `-$235.75` *(liquidez navideña; `12/18` ganó `+$124.85`)*.
 - **Combinado `Sep 15 -> Dec 24` (`3` Ctos Moderno `v10.1`):** **`44` campañas (`108` patas) | `59.1%` WR camp (`59.3%` patas) | PF `3.31` | `+$2,105.85` | MaxDD `-$235.75`** (`+$814.80` / `+63%` arriba de `2` contratos `+$1,291.05`).
 - **`v10.1` Congelada con switches descartados (`10`, `11`, `13`) eliminados de la UI** y `Contracts = 3` como estándar oficial antes de diseñar **Fase 2B Parte 2 (`PROPUESTA-C7`: Extremo a Extremo `3.5 -> 3.5`)**.
+
+---
+
+## 8. Auditoría Fase 2B Parte 2 — `PROPUESTA-C7` (`As 5: Extremo a Extremo` Contra `EMA 200` — Descartada)
+
+### Resultados en Strategy Analyzer (`MES 12-26`, `2026-09-15 -> 2026-12-11`, RTH, `As 5` aislado en `1` contrato)
+- **Prueba A (`4` velas, `ADX <= 32`, `BE+2tk en Midline`, Target `Banda 3.5`):** [`NinjaTrader Grid 2026-12-25 07-36 PM.csv`](../ReportesTrades/NinjaTrader%20Grid%202026-12-25%2007-36%20PM.csv) → `83` trades | `51.8%` WR (`36` salidas BE `+$1.20`) | PF `0.62` | **`-$375.40`** | MaxDD `-$385.45`
+- **Prueba B (`WaitBar5 V4+V5`, `ADX Bajando`, sin BE Midline, Target `Banda 1.75`):** [`NinjaTrader Grid 2026-12-25 07-39 PM.csv`](../ReportesTrades/NinjaTrader%20Grid%202026-12-25%2007-39%20PM.csv) → `29` trades | `34.5%` WR (`10/29`) | PF `0.57` | **`-$275.20`** | MaxDD `-$289.55`
+- **Conclusión y Decisión:** Operar giros sistemáticos **contra `EMA 200`** destruye expectativa matemática (`PF ~0.60`), confirmando que el blindaje macro de `EMA 200` en `Ratchet` es la regla correcta. Se revierte `Tick610_CascadaVegaES.cs` limpiamente a **`cascada-v10.1`** congelada.
