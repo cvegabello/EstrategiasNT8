@@ -187,3 +187,22 @@ Validación trimestral completa en `MES 12-26` (`09/15/2026 -> 12/11/2026`, `Tic
   - `RatchetC1MfeBeEnabled = false`
   - `RatchetAbortoCunaEnabled = false` (movido a `00. Laboratorio / Switches A-B` orden `9` para paridad visual de switches)
 - **Siguiente sesión (Fase 2B):** Repotencialización **`PROPUESTA-C7`** (Extremo a Extremo del Canal Grande `3.5` -> `3.5` opuesta).
+
+---
+
+## 7. Cierre Fase 2B Parte 1 — `Tick610_CascadaVegaES v10.1` Congelada (`3` Contratos Moderno)
+
+### Matriz A/B de Fase 2B Parte 1 (`MES 12-26`, `2026-09-15 -> 2026-12-11`, RTH)
+| Prueba / Switch | Archivo CSV | Patas / Camps | PnL Neto | PF (Camp) | Max DD | Veredicto |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| **Base `v10.0` (`2` Ctos)** | `NinjaTrader Grid 2026-12-25 05-56 PM.csv` | 68 / 40 | `+$1,447.85` | `4.93` | `-$110.35` | Referencia `2C` |
+| **Viejo `3` Ctos (`Tranca`)** | `NinjaTrader Grid 2026-12-25 06-22 PM.csv` | 76 / 41 | `+$1,867.55` | `3.82` | `-$154.25` | Superado |
+| **Prueba 1: Opción A (`C2 -> Choke`, comm `$1.90`)** | `NinjaTrader Grid 2026-12-25 06-52 PM.csv` | 68 / 40 | `+$1,330.80` | `4.28` (legs) | `-$114.55` | **Descartada** (`-$76.25` neto real en `C2`) |
+| **Prueba 2: `MEJORA-C5` (`C2 BE+2tk @ 32tk`)** | `NinjaTrader Grid 2026-12-25 06-58 PM.csv` | 71 / - | `+$1,305.20` | `3.99` (legs) | `-$110.35` | **Descartada** (ahorca retests `11/16`, `12/04`) |
+| **Prueba 3: `3` Ctos Moderno (`1.75 + 3.5 + Choke`)** | `NinjaTrader Grid 2026-12-25 07-00 PM.csv` | **93 / 39** | **`+$2,341.60`** | **`5.26`** | **`-$146.55`** | **GANADORA → Estándar `v10.1`** |
+| **Prueba 4: Escudo `3er` Cto solo día `>$0`** | `NinjaTrader Grid 2026-12-25 07-05 PM.csv` | 68 / 40 | `+$1,447.85` | `4.93` | `-$110.35` | **Descartada** (anula el `3er` Cto en Trade 1) |
+
+### Validación Completa de Trimestre (`v10.1` Estándar — `Contracts = 3`, `RatchetModern3ContractsMode = true`)
+- **`MES 03-27` (`12/14/2026 -> 12/24/2026`):** [`NinjaTrader Grid 2026-12-25 07-11 PM.csv`](../ReportesTrades/NinjaTrader%20Grid%202026-12-25%2007-11%20PM.csv) → `5` campañas (`15` patas) | `-$235.75` *(liquidez navideña; `12/18` ganó `+$124.85`)*.
+- **Combinado `Sep 15 -> Dec 24` (`3` Ctos Moderno `v10.1`):** **`44` campañas (`108` patas) | `59.1%` WR camp (`59.3%` patas) | PF `3.31` | `+$2,105.85` | MaxDD `-$235.75`** (`+$814.80` / `+63%` arriba de `2` contratos `+$1,291.05`).
+- **`v10.1` Congelada con switches descartados (`10`, `11`, `13`) eliminados de la UI** y `Contracts = 3` como estándar oficial antes de diseñar **Fase 2B Parte 2 (`PROPUESTA-C7`: Extremo a Extremo `3.5 -> 3.5`)**.
