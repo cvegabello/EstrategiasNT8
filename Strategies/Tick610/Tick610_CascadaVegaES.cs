@@ -25,7 +25,7 @@ using NinjaTrader.NinjaScript.DrawingTools;
 // =========================================================================================================
 // ESTRATEGIA: Tick610_CascadaVegaES - "Cascada Vega ES/MES"
 // Desarrollado con Mentoría Cuantitativa Institucional para Gráficas de 610 Ticks en Futuros ES / MES.
-// VERSIÓN: 10.1 - Cascada Vega ES/MES [v10.1 Oficial Congelada: 3 Contratos Moderno (C1 Banda 1.75 + BE Global + C2 Banda 3.5 + C3 Choke) + WaitBar5 + Zona Media]
+// VERSIÓN: 10.2 - Cascada Vega ES/MES [v10.1 Oficial Congelada + Laboratorio As 5: Extremo a Extremo (PROPUESTA-C7) 1 Contrato]
 //
 // LOS ASES ACTIVOS:
 //   1. As 4: [Cascada]   - El Tren Bala Institucional con Entrada Rápida Pura
@@ -60,9 +60,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         #region Variables y Enumeraciones
 
         // === CONSTANTES GLOBALES DE VERSIÓN Y ARQUITECTURA ===
-        public const string STRATEGY_VERSION = "10.1";
+        public const string STRATEGY_VERSION = "10.2";
         public const string LAB_GROUP_NAME   = "00. Laboratorio / Switches A-B";
         public const string RATCHET_GROUP_NAME = "06. As 3: Ratchet v10.1";
+        public const string EXTREMO_GROUP_NAME = "06b. As 5: Extremo a Extremo (3.5 -> 3.5)";
 
         // Etiqueta limpia en el panel de la gráfica (oculta la fila gigante de parámetros y URLs de NT8)
         public override string DisplayName
@@ -96,14 +97,38 @@ namespace NinjaTrader.NinjaScript.Strategies
             TodoElDia
         }
 
-        // === ENUMERACIÓN DE LOS 4 ASES ===
+        // === ENUMERACIONES DE AS 5: EXTREMO A EXTREMO (v10.2 - PROPUESTA-C7) ===
+        public enum ExtremoEmaFilterModeEnum
+        {
+            [Description("0. Contra EMA 200 y EMA fuera 1.75 (Oficial 12/18)")]
+            ContraEma200_Afuera175 = 0,
+            [Description("1. Contra EMA 200 y EMA fuera 3.5 (Extremo)")]
+            ContraEma200_Afuera35 = 1,
+            [Description("2. Solo contra EMA 200 (Sin distancia mínima)")]
+            SoloContraEma200 = 2,
+            [Description("3. Cualquier EMA 200 (Sin restricción macro)")]
+            CualquierEma = 3
+        }
+
+        public enum ExtremoTargetModeEnum
+        {
+            [Description("0. Banda 3.5 Opuesta (Extremo a Extremo puro)")]
+            Banda35Opuesta = 0,
+            [Description("1. Banda 1.75 Opuesta (Conservador)")]
+            Banda175Opuesta = 1,
+            [Description("2. Banda 3.5 + Choke 4tk (Corredor)")]
+            Banda35_Choke4tk = 2
+        }
+
+        // === ENUMERACIÓN DE LOS ASES ===
         private enum AceType
         {
             None,
             As1_Zona1_100Bar,
             As2_SOBB,
             As3_Ratchet,
-            As4_Cascada50
+            As4_Cascada50,
+            As5_ExtremoExtremo
         }
         private AceType currentAce = AceType.None;
 
@@ -162,6 +187,24 @@ namespace NinjaTrader.NinjaScript.Strategies
         private int    ratchetWait5ShortSwingBar = -1;
         private double ratchetWait5ShortSwingPrice = 0.0;
         private bool   ratchetWait5ShortEsPivoteExterior = false;
+
+        // === VARIABLES DEL AS 5: EXTREMO A EXTREMO (PROPUESTA-C7 - 1 CONTRATO) ===
+        private int    extremoLastSwingLowBar = -1;
+        private int    extremoLastSwingHighBar = -1;
+        private int    extremoCooldownUntilBar = -1;
+        private double extremoInitialSlPrice = 0.0;
+        private double extremoCurrentStopPrice = 0.0;
+        private bool   extremoBeActivated = false;
+        private int    extremoBeArmedBar = -1;
+        private bool   extremoChokeActive = false;
+        private bool   extremoWait5LongArmed = false;
+        private int    extremoWait5LongExpireBar = -1;
+        private int    extremoWait5LongSwingBar = -1;
+        private double extremoWait5LongSwingPrice = 0.0;
+        private bool   extremoWait5ShortArmed = false;
+        private int    extremoWait5ShortExpireBar = -1;
+        private int    extremoWait5ShortSwingBar = -1;
+        private double extremoWait5ShortSwingPrice = 0.0;
 
         // === VARIABLES DEL AS 4: CASCADA (CAZADOR DE RÁPIDOS POR PENDIENTE NORMALIZADA + CANDADO SUELO $50) ===
         private int barsCascadaShortCount = 0;     // Barras con EMA200 > Upper 3.5 + 4 ticks (conteo de fondo)
@@ -235,7 +278,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         private KeltnerChannel keltnerBig;   // Canal Exterior (52, 3.5)
         private KeltnerChannel keltnerSmall; // Canal Interior (52, 1.75)
         private ATR atr14;                   // ATR 14 para Normalización Institucional de Pendientes LinReg
+        private ADX adx14;                   // ADX 14 para filtro anti-trampa en As 5 (Extremo a Extremo)
         private Swing swing4;                // Indicador Swing nativo para Ratchet v2.0
+        private Swing swingExtremo;          // Indicador Swing dedicado para As 5 (Extremo a Extremo)
 
         // === INTERFAZ WPF (BOTÓN DE PÁNICO) ===
         private System.Windows.Controls.Button panicButton;
@@ -362,6 +407,23 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RatchetC1TpAtBand175                        = true;
                 RatchetC1MfeBeEnabled                       = false;
                 RatchetModern3ContractsMode                 = true;   // v10.1 Oficial: 3 Ctos independientes (_C1 1.75 + BE Global + _C2 3.5 + _C3 Choke)
+
+                // Parámetros del As 5: Extremo a Extremo (PROPUESTA-C7 - 1 Contrato, apagado por defecto para paridad con v10.1)
+                ExtremoEnabled                              = false;
+                ExtremoSwingStrength                        = 4;
+                ExtremoEmaMode                              = ExtremoEmaFilterModeEnum.ContraEma200_Afuera175;
+                ExtremoMaxAdx                               = 32.0;
+                ExtremoRequireAdxFalling                    = false;
+                ExtremoMaxChannelSlope                      = 0.15;
+                ExtremoWaitBar5                             = false;
+                ExtremoRequirePreMidline                    = false;
+                ExtremoMinRoomToTargetTicks                 = 20.0;
+                ExtremoSlOffsetTicks                        = 2;
+                ExtremoMaxSlTicks                           = 28;
+                ExtremoMoveBeAtMidline                      = true;
+                ExtremoTargetMode                           = ExtremoTargetModeEnum.Banda35Opuesta;
+                ExtremoTargetOffsetTicks                    = 0;
+                ExtremoCooldownBars                         = 20;
 
                 // Parámetros del As 4: Cascada (Cazador de Rápidos por Pendiente Normalizada + Candado Suelo $50)
                 CascadaEnabled                              = true;   // Activar As 4 Cascada Surfer (v10.0)
@@ -506,7 +568,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 keltnerBig   = KeltnerChannel(Close, KeltnerBigMult, KeltnerPeriod);
                 keltnerSmall = KeltnerChannel(Close, KeltnerSmallMult, KeltnerPeriod);
                 atr14        = ATR(14);
+                adx14        = ADX(14);
                 swing4       = Swing(RatchetSwingStrength);
+                swingExtremo = Swing(ExtremoSwingStrength);
 
                 // Configurar exportador de solo lectura (si ChartControl == null, auto-bloquea envío en Backtest)
                 lastJournalExportedTradeCount = (SystemPerformance != null && SystemPerformance.AllTrades != null) ? SystemPerformance.AllTrades.Count : 0;
@@ -880,6 +944,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // AS 4: Cascada (Cazador de Rápidos de Río con Filtro de Persistencia de Pendiente 2b)
                 if (Position.MarketPosition == MarketPosition.Flat)
                     EvaluateAs4_Cascada50();
+
+                // AS 5: Extremo a Extremo (PROPUESTA-C7: Swing afuera Banda 3.5 -> Banda 3.5 opuesta, 1 contrato)
+                if (Position.MarketPosition == MarketPosition.Flat)
+                    EvaluateAs5_ExtremoExtremo();
             }
         }
         #endregion
@@ -1936,6 +2004,195 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         // =========================================================================
+        // AS 5: EXTREMO A EXTREMO (PROPUESTA-C7 - GIROS DESDE AFUERA 3.5 -> 3.5 OPUESTA)
+        // =========================================================================
+        private bool PassesExtremoEmaFilter(bool isLong)
+        {
+            if (ExtremoEmaMode == ExtremoEmaFilterModeEnum.CualquierEma)
+                return true;
+
+            if (isLong)
+            {
+                if (Close[0] >= ema200[0]) return false;
+                if (ExtremoEmaMode == ExtremoEmaFilterModeEnum.ContraEma200_Afuera175)
+                    return ema200[0] > keltnerSmall.Upper[0];
+                if (ExtremoEmaMode == ExtremoEmaFilterModeEnum.ContraEma200_Afuera35)
+                    return ema200[0] > keltnerBig.Upper[0];
+                return true;
+            }
+            else
+            {
+                if (Close[0] <= ema200[0]) return false;
+                if (ExtremoEmaMode == ExtremoEmaFilterModeEnum.ContraEma200_Afuera175)
+                    return ema200[0] < keltnerSmall.Lower[0];
+                if (ExtremoEmaMode == ExtremoEmaFilterModeEnum.ContraEma200_Afuera35)
+                    return ema200[0] < keltnerBig.Lower[0];
+                return true;
+            }
+        }
+
+        private void EvaluateAs5_ExtremoExtremo()
+        {
+            if (!ExtremoEnabled) return;
+
+            if (CurrentBar < extremoCooldownUntilBar)
+            {
+                extremoWait5LongArmed = false;
+                extremoWait5ShortArmed = false;
+                return;
+            }
+
+            int strength = Math.Max(1, ExtremoSwingStrength);
+            if (CurrentBar < (strength * 2) + 20) return;
+
+            EvaluateAs5_Long(strength);
+            if (Position.MarketPosition == MarketPosition.Flat)
+                EvaluateAs5_Short(strength);
+        }
+
+        private void EvaluateAs5_Long(int strength)
+        {
+            bool isDelayedBar5 = false;
+            int swingBarAgo = -1;
+            int absoluteSwingBar = -1;
+            double swingLowPrice = 0.0;
+
+            if (ExtremoWaitBar5 && extremoWait5LongArmed)
+            {
+                bool isExpectedBar5 = (CurrentBar == extremoWait5LongExpireBar);
+                extremoWait5LongArmed = false;
+                if (isExpectedBar5 && CurrentBar - extremoWait5LongSwingBar > 0 && Low[0] > extremoWait5LongSwingPrice)
+                {
+                    isDelayedBar5 = true;
+                    absoluteSwingBar = extremoWait5LongSwingBar;
+                    swingBarAgo = CurrentBar - absoluteSwingBar;
+                    swingLowPrice = extremoWait5LongSwingPrice;
+                }
+            }
+
+            if (!isDelayedBar5)
+            {
+                swingBarAgo = swingExtremo.SwingLowBar(0, 1, strength * 4);
+                if (swingBarAgo != strength) return;
+
+                absoluteSwingBar = CurrentBar - swingBarAgo;
+                if (absoluteSwingBar == extremoLastSwingLowBar) return;
+
+                swingLowPrice = Low[swingBarAgo];
+                // Requisito obligatorio C7: el Swing Low debe haber perforado afuera de Lower 3.5
+                if (swingLowPrice >= keltnerBig.Lower[swingBarAgo]) return;
+            }
+
+            if (!PassesExtremoEmaFilter(true)) return;
+
+            double adxVal = adx14[0];
+            if (ExtremoMaxAdx > 0 && adxVal > ExtremoMaxAdx) return;
+            if (ExtremoRequireAdxFalling && adxVal >= adx14[1]) return;
+
+            double normSlope = GetNormalizedSlope(keltnerBig.Midline);
+            if (ExtremoMaxChannelSlope > 0 && normSlope < -ExtremoMaxChannelSlope) return;
+
+            // Vela alcista con empuje
+            if (Close[0] <= Open[0] || High[0] < High[1]) return;
+
+            if (ExtremoWaitBar5 && !isDelayedBar5)
+            {
+                extremoWait5LongArmed = true;
+                extremoWait5LongExpireBar = CurrentBar + 1;
+                extremoWait5LongSwingBar = absoluteSwingBar;
+                extremoWait5LongSwingPrice = swingLowPrice;
+                return;
+            }
+
+            if (ExtremoRequirePreMidline && Close[0] >= keltnerBig.Midline[0]) return;
+
+            double targetBand = (ExtremoTargetMode == ExtremoTargetModeEnum.Banda175Opuesta)
+                ? keltnerSmall.Upper[0]
+                : keltnerBig.Upper[0];
+            double roomTicks = (targetBand - Close[0]) / TickSize;
+            if (roomTicks < ExtremoMinRoomToTargetTicks) return;
+
+            extremoLastSwingLowBar = absoluteSwingBar;
+            extremoInitialSlPrice = swingLowPrice - (ExtremoSlOffsetTicks * TickSize);
+
+            ExecuteAceEntry(AceType.As5_ExtremoExtremo, MarketPosition.Long, "Extremo_Long");
+            PrintAndBuffer(string.Format("{0} - [CASCADA_VEGA v{1} | AS 5 EXTREMO A EXTREMO LONG] Swing Low exterior: {2:F2} | Close: {3:F2} | ADX: {4:F1} | Pend Mid: {5:+0.0000;-0.0000;0.0000} | Pista a Target: {6:F1}tk | SL Inicial: {7:F2}",
+                Time[0], STRATEGY_VERSION, swingLowPrice, Close[0], adxVal, normSlope, roomTicks, extremoCurrentStopPrice));
+            CaptureExtremoEntrySnapshot(MarketPosition.Long, adxVal, normSlope, roomTicks, extremoCurrentStopPrice);
+        }
+
+        private void EvaluateAs5_Short(int strength)
+        {
+            bool isDelayedBar5 = false;
+            int swingBarAgo = -1;
+            int absoluteSwingBar = -1;
+            double swingHighPrice = 0.0;
+
+            if (ExtremoWaitBar5 && extremoWait5ShortArmed)
+            {
+                bool isExpectedBar5 = (CurrentBar == extremoWait5ShortExpireBar);
+                extremoWait5ShortArmed = false;
+                if (isExpectedBar5 && CurrentBar - extremoWait5ShortSwingBar > 0 && High[0] < extremoWait5ShortSwingPrice)
+                {
+                    isDelayedBar5 = true;
+                    absoluteSwingBar = extremoWait5ShortSwingBar;
+                    swingBarAgo = CurrentBar - absoluteSwingBar;
+                    swingHighPrice = extremoWait5ShortSwingPrice;
+                }
+            }
+
+            if (!isDelayedBar5)
+            {
+                swingBarAgo = swingExtremo.SwingHighBar(0, 1, strength * 4);
+                if (swingBarAgo != strength) return;
+
+                absoluteSwingBar = CurrentBar - swingBarAgo;
+                if (absoluteSwingBar == extremoLastSwingHighBar) return;
+
+                swingHighPrice = High[swingBarAgo];
+                // Requisito obligatorio C7: el Swing High debe haber perforado afuera de Upper 3.5
+                if (swingHighPrice <= keltnerBig.Upper[swingBarAgo]) return;
+            }
+
+            if (!PassesExtremoEmaFilter(false)) return;
+
+            double adxVal = adx14[0];
+            if (ExtremoMaxAdx > 0 && adxVal > ExtremoMaxAdx) return;
+            if (ExtremoRequireAdxFalling && adxVal >= adx14[1]) return;
+
+            double normSlope = GetNormalizedSlope(keltnerBig.Midline);
+            if (ExtremoMaxChannelSlope > 0 && normSlope > ExtremoMaxChannelSlope) return;
+
+            // Vela bajista con empuje
+            if (Close[0] >= Open[0] || Low[0] > Low[1]) return;
+
+            if (ExtremoWaitBar5 && !isDelayedBar5)
+            {
+                extremoWait5ShortArmed = true;
+                extremoWait5ShortExpireBar = CurrentBar + 1;
+                extremoWait5ShortSwingBar = absoluteSwingBar;
+                extremoWait5ShortSwingPrice = swingHighPrice;
+                return;
+            }
+
+            if (ExtremoRequirePreMidline && Close[0] <= keltnerBig.Midline[0]) return;
+
+            double targetBand = (ExtremoTargetMode == ExtremoTargetModeEnum.Banda175Opuesta)
+                ? keltnerSmall.Lower[0]
+                : keltnerBig.Lower[0];
+            double roomTicks = (Close[0] - targetBand) / TickSize;
+            if (roomTicks < ExtremoMinRoomToTargetTicks) return;
+
+            extremoLastSwingHighBar = absoluteSwingBar;
+            extremoInitialSlPrice = swingHighPrice + (ExtremoSlOffsetTicks * TickSize);
+
+            ExecuteAceEntry(AceType.As5_ExtremoExtremo, MarketPosition.Short, "Extremo_Short");
+            PrintAndBuffer(string.Format("{0} - [CASCADA_VEGA v{1} | AS 5 EXTREMO A EXTREMO SHORT] Swing High exterior: {2:F2} | Close: {3:F2} | ADX: {4:F1} | Pend Mid: {5:+0.0000;-0.0000;0.0000} | Pista a Target: {6:F1}tk | SL Inicial: {7:F2}",
+                Time[0], STRATEGY_VERSION, swingHighPrice, Close[0], adxVal, normSlope, roomTicks, extremoCurrentStopPrice));
+            CaptureExtremoEntrySnapshot(MarketPosition.Short, adxVal, normSlope, roomTicks, extremoCurrentStopPrice);
+        }
+
+        // =========================================================================
         // AS 4: CASCADA (EL CAZADOR DE RÁPIDOS DE RÍO - PENDIENTE NORMALIZADA + CANDADO $180)
         // =========================================================================
         private void EvaluateAs4_Cascada50()
@@ -2319,6 +2576,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             activeCampaignDirection      = (pos == MarketPosition.Short) ? "SHORT" : "LONG";
             activeCampaignSetupName      = (ace == AceType.As3_Ratchet) ? "Ratchet"
                                          : (ace == AceType.As4_Cascada50) ? "Cascada"
+                                         : (ace == AceType.As5_ExtremoExtremo) ? "Extremo"
                                          : (ace == AceType.As1_Zona1_100Bar) ? "Z1-100Bar"
                                          : (ace == AceType.As2_SOBB) ? "SOBB" : "General";
 
@@ -2334,8 +2592,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
             }
 
-            // SOBB y CASCADA siempre operan con 1 solo contrato (Monocontrato Quirúrgico y Surfer con Oxígeno Estructural)
-            if (ace == AceType.As2_SOBB || ace == AceType.As4_Cascada50)
+            // SOBB, CASCADA y EXTREMO A EXTREMO operan estrictamente con 1 solo contrato
+            if (ace == AceType.As2_SOBB || ace == AceType.As4_Cascada50 || ace == AceType.As5_ExtremoExtremo)
             {
                 entryContracts = 1;
             }
@@ -2364,6 +2622,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             ratchetGlobalBeActivated = false;
             ratchetCajeroTpPrice = 0.0;
             ratchetCurrentStopPrice = 0.0;
+            extremoCurrentStopPrice = 0.0;
+            extremoBeActivated = false;
+            extremoBeArmedBar = -1;
+            extremoChokeActive = false;
             if (ace == AceType.As3_Ratchet)
             {
                 ratchetEntryQty = entryContracts;
@@ -2461,6 +2723,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                     Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SL INICIAL FIJADO] Zona: {6} | Entrada Long @ {1:F2} | SL en {2:F2} ({3:F1} ticks de riesgo | Tope máx {4}tk = -${5:F2} USD). Trailing Estructural por Pisos de Cemento armado.",
                         Time[0], Close[0], initialSlPrice, (Close[0] - initialSlPrice) / TickSize, RatchetMaxSlTicks, (RatchetMaxSlTicks * TickSize * Instrument.MasterInstrument.PointValue * activeTradeContracts),
                         ratchetStartingZone == 2 ? "Modo Cohete (> Upper 1.75, SL Línea Media)" : (ratchetStartingZone == 1 ? "Zona Media (Midline a Azul, SL Swing)" : "Zona Baja (SL Swing)")));
+                }
+                else if (ace == AceType.As5_ExtremoExtremo)
+                {
+                    if (ExtremoMaxSlTicks > 0)
+                        initialSlPrice = Math.Max(extremoInitialSlPrice, Close[0] - (ExtremoMaxSlTicks * TickSize));
+                    else
+                        initialSlPrice = extremoInitialSlPrice;
                 }
                 else
                     initialSlPrice = keltnerSmall.Lower[0] - (1 * TickSize);
@@ -2588,6 +2857,21 @@ namespace NinjaTrader.NinjaScript.Strategies
                         EnterLong(activeTradeContracts, signalName);
                     }
                 }
+                else if (ace == AceType.As5_ExtremoExtremo)
+                {
+                    extremoCurrentStopPrice = initialSlPrice;
+                    SetStopLoss(signalName, CalculationMode.Price, extremoCurrentStopPrice, false);
+                    if (ExtremoTargetMode != ExtremoTargetModeEnum.Banda35_Choke4tk)
+                    {
+                        double rawTarget = (ExtremoTargetMode == ExtremoTargetModeEnum.Banda175Opuesta)
+                            ? keltnerSmall.Upper[0]
+                            : (keltnerBig.Upper[0] + (ExtremoTargetOffsetTicks * TickSize));
+                        double initTarget = Math.Max(Close[0] + TickSize, Instrument.MasterInstrument.RoundToTickSize(rawTarget));
+                        string exitSig = (ExtremoTargetMode == ExtremoTargetModeEnum.Banda175Opuesta) ? "Exit_Extremo_Band175" : "Exit_Extremo_Band35";
+                        ExitLongLimit(1, initTarget, exitSig, signalName);
+                    }
+                    EnterLong(1, signalName);
+                }
                 else
                 {
                     EnterLong(activeTradeContracts, signalName);
@@ -2659,6 +2943,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                     Print(string.Format("{0} - [CASCADA_VEGA v10.0 | SL INICIAL FIJADO SHORT] Zona: {6} | Entrada Short @ {1:F2} | SL en {2:F2} ({3:F1} ticks de riesgo | Tope máx {4}tk = -${5:F2} USD). Trailing Estructural por Techos de Cemento armado.",
                         Time[0], Close[0], initialSlPrice, (initialSlPrice - Close[0]) / TickSize, RatchetMaxSlTicks, (RatchetMaxSlTicks * TickSize * Instrument.MasterInstrument.PointValue * activeTradeContracts),
                         ratchetStartingZone == 2 ? "Modo Cohete Bajista (< Lower 1.75, SL Línea Media)" : (ratchetStartingZone == 1 ? "Zona Media (Midline a Azul, SL Swing)" : "Zona Alta (SL Swing)")));
+                }
+                else if (ace == AceType.As5_ExtremoExtremo)
+                {
+                    if (ExtremoMaxSlTicks > 0)
+                        initialSlPrice = Math.Min(extremoInitialSlPrice, Close[0] + (ExtremoMaxSlTicks * TickSize));
+                    else
+                        initialSlPrice = extremoInitialSlPrice;
                 }
                 else
                     initialSlPrice = keltnerSmall.Upper[0] + (1 * TickSize);
@@ -2785,6 +3076,21 @@ namespace NinjaTrader.NinjaScript.Strategies
                             Time[0], STRATEGY_VERSION, ratchetCurrentStopPrice));
                         EnterShort(activeTradeContracts, signalName);
                     }
+                }
+                else if (ace == AceType.As5_ExtremoExtremo)
+                {
+                    extremoCurrentStopPrice = initialSlPrice;
+                    SetStopLoss(signalName, CalculationMode.Price, extremoCurrentStopPrice, false);
+                    if (ExtremoTargetMode != ExtremoTargetModeEnum.Banda35_Choke4tk)
+                    {
+                        double rawTarget = (ExtremoTargetMode == ExtremoTargetModeEnum.Banda175Opuesta)
+                            ? keltnerSmall.Lower[0]
+                            : (keltnerBig.Lower[0] - (ExtremoTargetOffsetTicks * TickSize));
+                        double initTarget = Math.Min(Close[0] - TickSize, Instrument.MasterInstrument.RoundToTickSize(rawTarget));
+                        string exitSig = (ExtremoTargetMode == ExtremoTargetModeEnum.Banda175Opuesta) ? "Exit_Extremo_Band175" : "Exit_Extremo_Band35";
+                        ExitShortLimit(1, initTarget, exitSig, signalName);
+                    }
+                    EnterShort(1, signalName);
                 }
                 else
                 {
@@ -2995,7 +3301,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // 4. CERO AUTODISPARO: No evalúa el Low[0] de la vela donde se armó; solo evalúa retrocesos
                 //    en velas posteriores o si el precio de cierre Close[0] perfora la tranca.
                 // =========================================================================
-                if (UseDailyManagement && UseTrancaUniversal && !(currentAce == AceType.As3_Ratchet && (ratchetEntryQty <= 2 || RatchetModern3ContractsMode)))
+                if (UseDailyManagement && UseTrancaUniversal && currentAce != AceType.As5_ExtremoExtremo && !(currentAce == AceType.As3_Ratchet && (ratchetEntryQty <= 2 || RatchetModern3ContractsMode)))
                 {
                     double nextMilestone = 0.0;
                     int nextTierTarget = 0;
@@ -3597,6 +3903,91 @@ namespace NinjaTrader.NinjaScript.Strategies
                         }
                     }
                 }
+                // --- GESTIÓN AS 5: EXTREMO A EXTREMO (1 CONTRATO) LONG ---
+                else if (currentAce == AceType.As5_ExtremoExtremo)
+                {
+                    string sig = "Extremo_Long";
+                    double midline = keltnerBig.Midline[0];
+                    double upperSmall = keltnerSmall.Upper[0];
+                    double upperBig = keltnerBig.Upper[0];
+
+                    // A) Stop Loss activo (broker + cierre Close[0])
+                    if (extremoCurrentStopPrice > 0)
+                    {
+                        bool touchedLater = (extremoBeActivated && CurrentBar > extremoBeArmedBar && Low[0] <= extremoCurrentStopPrice);
+                        if (Close[0] <= extremoCurrentStopPrice || touchedLater)
+                        {
+                            string exitLabel = extremoBeActivated ? "Exit_Extremo_BE" : "Exit_Extremo_SL";
+                            if (!extremoBeActivated)
+                                extremoCooldownUntilBar = CurrentBar + ExtremoCooldownBars;
+                            ExitLong(1, exitLabel, sig);
+                            Print(string.Format("{0} - [CASCADA_VEGA v{1} | {2} LONG] Salida en {3:F2}.",
+                                Time[0], STRATEGY_VERSION, exitLabel, extremoCurrentStopPrice));
+                            return;
+                        }
+                    }
+
+                    // B) Break-Even protector (+2tk) al tocar Línea Blanca (Midline)
+                    if (ExtremoMoveBeAtMidline && !extremoBeActivated && CurrentBar > entryBarGlobal && (High[0] >= midline || Close[0] >= midline))
+                    {
+                        double bePrice = Instrument.MasterInstrument.RoundToTickSize(entryPrice + (2 * TickSize));
+                        if (bePrice > extremoCurrentStopPrice)
+                        {
+                            extremoBeActivated = true;
+                            extremoBeArmedBar = CurrentBar;
+                            extremoCurrentStopPrice = bePrice;
+                            SetStopLoss(sig, CalculationMode.Price, extremoCurrentStopPrice, false);
+                            Print(string.Format("{0} - [CASCADA_VEGA v{1} | AS 5 BE+2tk EN MIDLINE LONG] SL movido a {2:F2}.",
+                                Time[0], STRATEGY_VERSION, extremoCurrentStopPrice));
+                        }
+                    }
+
+                    // C) Take Profit o Choke 4tk en banda opuesta
+                    if (ExtremoTargetMode == ExtremoTargetModeEnum.Banda35_Choke4tk)
+                    {
+                        double triggerBand = upperBig + (ExtremoTargetOffsetTicks * TickSize);
+                        if (!extremoChokeActive && (Close[0] - upperBig) / TickSize >= RatchetChokeOutsideTicks)
+                        {
+                            extremoChokeActive = true;
+                            Print(string.Format("{0} - [CASCADA_VEGA v{1} | AS 5 CHOKE 4tk ACTIVADO LONG] Superó Upper 3.5.",
+                                Time[0], STRATEGY_VERSION));
+                        }
+                        if (extremoChokeActive)
+                        {
+                            double chokeSl = highestPriceSinceEntry - (RatchetChicleTicks * TickSize);
+                            if (Close[0] <= chokeSl || Low[0] <= chokeSl)
+                            {
+                                ExitLong(1, "Exit_Extremo_Choke4tk", sig);
+                                return;
+                            }
+                        }
+                        else if (Close[0] >= triggerBand)
+                        {
+                            double lockFloor = Instrument.MasterInstrument.RoundToTickSize(triggerBand - (RatchetChicleTicks * TickSize));
+                            if (lockFloor > extremoCurrentStopPrice)
+                            {
+                                extremoBeActivated = true;
+                                extremoBeArmedBar = CurrentBar;
+                                extremoCurrentStopPrice = lockFloor;
+                                SetStopLoss(sig, CalculationMode.Price, extremoCurrentStopPrice, false);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        double rawTarget = (ExtremoTargetMode == ExtremoTargetModeEnum.Banda175Opuesta)
+                            ? upperSmall
+                            : (upperBig + (ExtremoTargetOffsetTicks * TickSize));
+                        double dynTarget = Instrument.MasterInstrument.RoundToTickSize(rawTarget);
+                        string exitSig = (ExtremoTargetMode == ExtremoTargetModeEnum.Banda175Opuesta) ? "Exit_Extremo_Band175" : "Exit_Extremo_Band35";
+                        if (Close[0] >= dynTarget)
+                        {
+                            ExitLong(1, exitSig, sig);
+                            return;
+                        }
+                        ExitLongLimit(1, dynTarget, exitSig, sig);
+                    }
+                }
                 // --- GESTIÓN AS 4: CASCADA SURFER MONOCONTRATO v14.4 (FRANCO-TIRADOR T1 / CLÍMAX RATCHET T2+ / TRAILING BANDA 1.75 CLOSE[0]) ---
                 else if (currentAce == AceType.As4_Cascada50)
                 {
@@ -3719,7 +4110,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // 4. CERO AUTODISPARO: No evalúa el High[0] de la vela donde se armó; solo evalúa retrocesos
                 //    en velas posteriores o si el precio de cierre Close[0] perfora la tranca hacia arriba.
                 // =========================================================================
-                if (UseDailyManagement && UseTrancaUniversal && !(currentAce == AceType.As3_Ratchet && (ratchetEntryQty <= 2 || RatchetModern3ContractsMode)))
+                if (UseDailyManagement && UseTrancaUniversal && currentAce != AceType.As5_ExtremoExtremo && !(currentAce == AceType.As3_Ratchet && (ratchetEntryQty <= 2 || RatchetModern3ContractsMode)))
                 {
                     double nextMilestone = 0.0;
                     int nextTierTarget = 0;
@@ -4329,6 +4720,91 @@ namespace NinjaTrader.NinjaScript.Strategies
                         }
                     }
                 }
+                // --- GESTIÓN AS 5: EXTREMO A EXTREMO (1 CONTRATO) SHORT ---
+                else if (currentAce == AceType.As5_ExtremoExtremo)
+                {
+                    string sig = "Extremo_Short";
+                    double midline = keltnerBig.Midline[0];
+                    double lowerSmall = keltnerSmall.Lower[0];
+                    double lowerBig = keltnerBig.Lower[0];
+
+                    // A) Stop Loss activo (broker + cierre Close[0])
+                    if (extremoCurrentStopPrice > 0)
+                    {
+                        bool touchedLater = (extremoBeActivated && CurrentBar > extremoBeArmedBar && High[0] >= extremoCurrentStopPrice);
+                        if (Close[0] >= extremoCurrentStopPrice || touchedLater)
+                        {
+                            string exitLabel = extremoBeActivated ? "Exit_Extremo_BE" : "Exit_Extremo_SL";
+                            if (!extremoBeActivated)
+                                extremoCooldownUntilBar = CurrentBar + ExtremoCooldownBars;
+                            ExitShort(1, exitLabel, sig);
+                            Print(string.Format("{0} - [CASCADA_VEGA v{1} | {2} SHORT] Salida en {3:F2}.",
+                                Time[0], STRATEGY_VERSION, exitLabel, extremoCurrentStopPrice));
+                            return;
+                        }
+                    }
+
+                    // B) Break-Even protector (-2tk) al tocar Línea Blanca (Midline)
+                    if (ExtremoMoveBeAtMidline && !extremoBeActivated && CurrentBar > entryBarGlobal && (Low[0] <= midline || Close[0] <= midline))
+                    {
+                        double bePrice = Instrument.MasterInstrument.RoundToTickSize(entryPrice - (2 * TickSize));
+                        if (extremoCurrentStopPrice <= 0 || bePrice < extremoCurrentStopPrice)
+                        {
+                            extremoBeActivated = true;
+                            extremoBeArmedBar = CurrentBar;
+                            extremoCurrentStopPrice = bePrice;
+                            SetStopLoss(sig, CalculationMode.Price, extremoCurrentStopPrice, false);
+                            Print(string.Format("{0} - [CASCADA_VEGA v{1} | AS 5 BE+2tk EN MIDLINE SHORT] SL movido a {2:F2}.",
+                                Time[0], STRATEGY_VERSION, extremoCurrentStopPrice));
+                        }
+                    }
+
+                    // C) Take Profit o Choke 4tk en banda opuesta
+                    if (ExtremoTargetMode == ExtremoTargetModeEnum.Banda35_Choke4tk)
+                    {
+                        double triggerBand = lowerBig - (ExtremoTargetOffsetTicks * TickSize);
+                        if (!extremoChokeActive && (lowerBig - Close[0]) / TickSize >= RatchetChokeOutsideTicks)
+                        {
+                            extremoChokeActive = true;
+                            Print(string.Format("{0} - [CASCADA_VEGA v{1} | AS 5 CHOKE 4tk ACTIVADO SHORT] Perforó Lower 3.5.",
+                                Time[0], STRATEGY_VERSION));
+                        }
+                        if (extremoChokeActive)
+                        {
+                            double chokeSl = lowestPriceSinceEntry + (RatchetChicleTicks * TickSize);
+                            if (Close[0] >= chokeSl || High[0] >= chokeSl)
+                            {
+                                ExitShort(1, "Exit_Extremo_Choke4tk", sig);
+                                return;
+                            }
+                        }
+                        else if (Close[0] <= triggerBand)
+                        {
+                            double lockCeiling = Instrument.MasterInstrument.RoundToTickSize(triggerBand + (RatchetChicleTicks * TickSize));
+                            if (extremoCurrentStopPrice <= 0 || lockCeiling < extremoCurrentStopPrice)
+                            {
+                                extremoBeActivated = true;
+                                extremoBeArmedBar = CurrentBar;
+                                extremoCurrentStopPrice = lockCeiling;
+                                SetStopLoss(sig, CalculationMode.Price, extremoCurrentStopPrice, false);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        double rawTarget = (ExtremoTargetMode == ExtremoTargetModeEnum.Banda175Opuesta)
+                            ? lowerSmall
+                            : (lowerBig - (ExtremoTargetOffsetTicks * TickSize));
+                        double dynTarget = Instrument.MasterInstrument.RoundToTickSize(rawTarget);
+                        string exitSig = (ExtremoTargetMode == ExtremoTargetModeEnum.Banda175Opuesta) ? "Exit_Extremo_Band175" : "Exit_Extremo_Band35";
+                        if (Close[0] <= dynTarget)
+                        {
+                            ExitShort(1, exitSig, sig);
+                            return;
+                        }
+                        ExitShortLimit(1, dynTarget, exitSig, sig);
+                    }
+                }
                 // --- GESTIÓN AS 4: CASCADA SURFER MONOCONTRATO v14.4 (FRANCO-TIRADOR T1 / CLÍMAX RATCHET T2+ / TRAILING BANDA 1.75 CLOSE[0]) ---
                 else if (currentAce == AceType.As4_Cascada50)
                 {
@@ -4469,9 +4945,20 @@ namespace NinjaTrader.NinjaScript.Strategies
             ratchetEntryQty = 0;
             ratchetCajeroTpPrice = 0.0;
             ratchetCurrentStopPrice = 0.0;
+            extremoCurrentStopPrice = 0.0;
+            extremoBeActivated = false;
+            extremoBeArmedBar = -1;
+            extremoChokeActive = false;
             ratchetGlobalBeActivated = false;
             ratchetWait5LongArmed = false;
             ratchetWait5ShortArmed = false;
+
+            extremoCurrentStopPrice = 0.0;
+            extremoBeActivated = false;
+            extremoBeArmedBar = -1;
+            extremoChokeActive = false;
+            extremoWait5LongArmed = false;
+            extremoWait5ShortArmed = false;
 
             cascadaC1Achieved = false;
             cascadaC2Achieved = false;
@@ -4592,6 +5079,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                         // Si el Stop Real Broker cerró intra-vela en pérdida antes de OnBarUpdate, aseguramos el enfriamiento de 40 barras
                         ratchetLongCooldownUntilBar = Math.Max(ratchetLongCooldownUntilBar, CurrentBar + RatchetLossCooldownBars);
                         ratchetShortCooldownUntilBar = Math.Max(ratchetShortCooldownUntilBar, CurrentBar + RatchetLossCooldownBars);
+                    }
+                    else if (trade.Entry != null && trade.Entry.Name.IndexOf("Extremo", StringComparison.OrdinalIgnoreCase) >= 0 && netProfit < 0)
+                    {
+                        extremoCooldownUntilBar = Math.Max(extremoCooldownUntilBar, CurrentBar + ExtremoCooldownBars);
                     }
 
                     PrintAndBuffer(string.Format("{0} - [PAS | CONTRATO CERRADO] Salida: {1} | PnL Contrato: {2:C2} | PnL Diario Acumulado: {3:C2}",
@@ -5321,6 +5812,76 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool RatchetUseBrokerStopOrder { get; set; }
         #endregion
 
+        #region Propiedades As 5: Extremo a Extremo (PROPUESTA-C7 - 1 Contrato)
+        [NinjaScriptProperty]
+        [Display(Name = "1. Activar As 5 Extremo a Extremo", Description = "v10.2 (PROPUESTA-C7): Nuevo As monocontrato que caza giros desde afuera de Banda 3.5 hacia el extremo opuesto del canal.", GroupName = EXTREMO_GROUP_NAME, Order = 1)]
+        public bool ExtremoEnabled { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(2, 15)]
+        [Display(Name = "2. Fuerza Swing Exterior", Description = "Barras a izquierda y derecha para confirmar Swing fuera de Banda 3.5 (4 por defecto).", GroupName = EXTREMO_GROUP_NAME, Order = 2)]
+        public int ExtremoSwingStrength { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "3. Filtro EMA 200 (Ubicación Macro)", Description = "0 = Contra EMA200 afuera 1.75 (Oficial 12/18) | 1 = Afuera 3.5 | 2 = Solo contra EMA200 | 3 = Cualquier EMA.", GroupName = EXTREMO_GROUP_NAME, Order = 3)]
+        public ExtremoEmaFilterModeEnum ExtremoEmaMode { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0.0, 100.0)]
+        [Display(Name = "4. ADX Máximo Permitido (0 = Off)", Description = "Descarta picos falsos en tendencias hirviendo (ej. 32.0 filtra trampas con ADX 34-38 del 12/18).", GroupName = EXTREMO_GROUP_NAME, Order = 4)]
+        public double ExtremoMaxAdx { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "5. Exigir ADX Bajando", Description = "Si es true, exige ADX[0] < ADX[1] para confirmar desaceleración de la tendencia previa.", GroupName = EXTREMO_GROUP_NAME, Order = 5)]
+        public bool ExtremoRequireAdxFalling { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0.0, 1.0)]
+        [Display(Name = "6. Pendiente Máx Canal Enfriada (0 = Off)", Description = "Pendiente normalizada máxima permitida en contra del giro (0.15 evita picos con canal aún hirviendo).", GroupName = EXTREMO_GROUP_NAME, Order = 6)]
+        public double ExtremoMaxChannelSlope { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "7. Esperar 5ta Barra (V4+V5)", Description = "false = entra en barra 4 con vela a favor (regla original C7). true = exige confirmación adicional en barra 5.", GroupName = EXTREMO_GROUP_NAME, Order = 7)]
+        public bool ExtremoWaitBar5 { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "8. Exigir Cierre Antes de Midline", Description = "Si es true, descarta disparos que en la vela gatillo ya cruzaron la Línea Blanca.", GroupName = EXTREMO_GROUP_NAME, Order = 8)]
+        public bool ExtremoRequirePreMidline { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0.0, 80.0)]
+        [Display(Name = "9. Pista Mínima Libre al Target (Ticks)", Description = "Distancia mínima libre hasta la banda objetivo opuesta (20 ticks por defecto).", GroupName = EXTREMO_GROUP_NAME, Order = 9)]
+        public double ExtremoMinRoomToTargetTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 10)]
+        [Display(Name = "10. Offset SL Swing (Ticks)", Description = "Ticks de respiro detrás del Swing exterior para anclar el Stop Loss inicial (2 ticks por defecto).", GroupName = EXTREMO_GROUP_NAME, Order = 10)]
+        public int ExtremoSlOffsetTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 60)]
+        [Display(Name = "11. SL Máximo de Seguridad (Ticks, 0=Sin Tope)", Description = "Tope máximo de Stop Loss inicial en 1 contrato (28 ticks = -$35 MES por defecto).", GroupName = EXTREMO_GROUP_NAME, Order = 11)]
+        public int ExtremoMaxSlTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "12. Mover SL a BE+2tk al tocar Midline", Description = "true = protege el trade en +2 ticks apenas el rebote alcanza la Línea Blanca (Midline).", GroupName = EXTREMO_GROUP_NAME, Order = 12)]
+        public bool ExtremoMoveBeAtMidline { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "13. Objetivo Final (Target)", Description = "0 = Banda 3.5 Opuesta (C7 puro) | 1 = Banda 1.75 Opuesta | 2 = Banda 3.5 + Choke 4tk.", GroupName = EXTREMO_GROUP_NAME, Order = 13)]
+        public ExtremoTargetModeEnum ExtremoTargetMode { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(-20, 20)]
+        [Display(Name = "14. Offset en Banda Objetivo (Ticks)", Description = "Ajuste en ticks al cobro de Banda 3.5 opuesta (0 = toque exacto; negativo = cobra unos ticks antes).", GroupName = EXTREMO_GROUP_NAME, Order = 14)]
+        public int ExtremoTargetOffsetTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 80)]
+        [Display(Name = "15. Enfriamiento tras SL (Barras)", Description = "Barras de pausa tras un Stop Loss en As 5 antes de evaluar otro giro (20 por defecto).", GroupName = EXTREMO_GROUP_NAME, Order = 15)]
+        public int ExtremoCooldownBars { get; set; }
+        #endregion
+
         [NinjaScriptProperty]
         [Range(5, 50)]
         [Display(Name = "Período TEMA", GroupName = "07. Indicadores Macro", Order = 1)]
@@ -5506,10 +6067,53 @@ namespace NinjaTrader.NinjaScript.Strategies
                 { "RatchetC1TpAtBand175", RatchetC1TpAtBand175 },
                 { "RatchetC1MfeBeEnabled", RatchetC1MfeBeEnabled },
                 { "RatchetModern3ContractsMode", RatchetModern3ContractsMode },
+                { "ExtremoEnabled", ExtremoEnabled },
+                { "ExtremoEmaMode", ExtremoEmaMode.ToString() },
+                { "ExtremoMaxAdx", ExtremoMaxAdx },
+                { "ExtremoMaxChannelSlope", ExtremoMaxChannelSlope },
+                { "ExtremoTargetMode", ExtremoTargetMode.ToString() },
                 { "CascadaModoOperativo", CascadaModoOperativo.ToString() },
                 { "CascadaStartTime", CascadaStartTime },
                 { "CascadaSlopeTriggerThreshold", CascadaSlopeTriggerThreshold }
             };
+        }
+
+        private void CaptureExtremoEntrySnapshot(
+            MarketPosition pos,
+            double adxVal,
+            double midlineSlope,
+            double roomTicks,
+            double slPrice)
+        {
+            if (journalExporter == null || !journalExporter.Enabled)
+                return;
+
+            bool isLong = (pos == MarketPosition.Long);
+            activeCampaignSetupName = "Extremo";
+            activeCampaignDirection = isLong ? "LONG" : "SHORT";
+
+            activeCampaignTelemetry = new Dictionary<string, object>
+            {
+                { "ace", "As5_ExtremoExtremo" },
+                { "adx14", Math.Round(adxVal, 2) },
+                { "midlineSlope", Math.Round(midlineSlope, 4) },
+                { "roomToTargetTicks", Math.Round(roomTicks, 1) },
+                { "initialSlPrice", Math.Round(slPrice, 2) },
+                { "emaFilterMode", ExtremoEmaMode.ToString() },
+                { "targetMode", ExtremoTargetMode.ToString() },
+                { "plannedContracts", 1 }
+            };
+
+            activeCampaignAutoTags = new List<string>();
+            activeCampaignContextNote = string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                "[Auto NT8 · CascadaVega v{0}] Extremo a Extremo {1} (1 cto) | ADX: {2:F1} | Pend Midline: {3:+0.0000;-0.0000;0.0000} | Pista: {4:F1}tk | SL: {5:F2}.",
+                STRATEGY_VERSION,
+                activeCampaignDirection,
+                adxVal,
+                midlineSlope,
+                roomTicks,
+                slPrice);
         }
 
         private void CaptureCascadaRatchetEntrySnapshot(
