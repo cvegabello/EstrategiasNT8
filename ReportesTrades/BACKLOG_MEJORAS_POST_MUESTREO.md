@@ -239,3 +239,24 @@ Validación trimestral completa en `MES 12-26` (`09/15/2026 -> 12/11/2026`, `Tic
 1. **Asimetría `Ratchet Long` vs `Ratchet Short` en `Q1–Q3`:** `Ratchet Long` cerró `-$24.75` (`26` camps, `42.3%`), mientras **`Ratchet Short` perdió `-$601.15` (`34` camps, `35.3%`, incluyendo `12` de los `16` Stop-Loss completos de `-$93.90`)**.
 2. **Franja `10:00 – 10:30 AM` en `Q1–Q3`:** `38` campañas (`34.2%` WR) perdieron **`-$568.20`** (vs `+$429.35` en `Q4`).
 3. **`8` perdedoras tras `MFE >= $22.50` (`+18tk`) en `Q1–Q3`:** el precio recorrió `+16` a `+28` ticks a favor antes de revertirse sin tocar `Banda 1.75` o cayendo en `Asfixia`/`SwingPrematuro`.
+
+---
+
+## 10. Estudio Año Completo 2026 & Sellado `Tick610_DumboES v7.1` (2027-01-01)
+
+### Matriz A/B Anual 2026 (`01/02/2026 -> 12/31/2026`: `MES 03-26`, `06-26`, `09-26`, `12-26`, `03-27`, RTH, `$1.30`/lado)
+| Variante probada | Trades (G/P) | WR % | PnL Neto | PF | MaxDD Anual | Calmar | Veredicto |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Base `v7.0` (`Original`)** | 431 (197/234) | 45.7% | `+$1,944.70` | 1.30 | `-$1,215.25` | 1.60x | Referencia base (`Q1-Q3 -$837.85`, `Q4 +$2,782.55`) |
+| **`Tanda 1` (`8=T, 9=$30`) → Sellada `v7.1`** | **439 (229/210)** | **52.2%** | **`+$2,209.30`** | **1.37** | **`-$656.70`** | **3.36x** | **OFICIAL `v7.1`** (`Q1-Q3 -$290.65`, `Q3 +$91.50`, `Q4 +$2,499.95`) |
+| `Tanda 1` (`8=T, 9=$35`) | 436 (221/215) | 50.7% | `+$2,176.95` | 1.36 | `-$711.65` | 3.06x | Superada por `$30` |
+| `Tanda 2` (`11=T`: `T2/T3` SL en `3.5`) | 425 (-/-) | 43.5% | `+$1,810.00` | 1.29 | `-$1,081.45` | 1.67x | **Descartada** (ahorca `7` ganadoras en `Q4` por besos a `3.5`) |
+| `Tanda 2B` (`13=T, 14=$15, 15=$0`) | 416 (-/-) | 44.7% | `+$1,655.45` | 1.27 | `-$1,123.95` | 1.47x | **Descartada** (corta en BE retests naturales) |
+| `Tanda 3` (`16=T, 17=$40`) | 446 (213/233) | 47.8% | `+$1,811.45` | 1.28 | `-$990.50` | 1.83x | **Descartada** |
+| `Tanda 3_30` (`16=T, 17=$30`) | 464 (236/228) | 50.9% | `+$2,039.30` | 1.32 | `-$852.30` | 2.39x | Superó al Original (`T2/T3 +$478.30`), debajo de `Tanda 1` |
+| `Combo_30` (`8=T, 9=$30` + `16=T, 17=$30`) | 472 (252/220) | 53.4% | `+$1,968.90` | 1.31 | `-$642.50` | 3.06x | **Descartada** (canibaliza `T1` en `Q4`: `+$1,808.65` vs `+$2,093.60`) |
+
+### Cambios Sellados en `Tick610_DumboES v7.1`
+- Promovido a estándar oficial (`08. Opción B: Salto Escalonado de Stop Loss`): **`EnableT1BlueBandMfeTrail = true`**, **`T1BlueBandMfeTriggerDollars = 30.0`**, **`T1BlueBandBufferTicks = 1`** (muda el trailing SL de `T1` desde `Midline` hacia `Banda Azul 1.75` tras tocar `$30` MFE en MES).
+- Eliminados los switches experimentales descartados (`11..17`: `EnableRelayOuterBandSl`, `RelayOuterBandBufferTicks`, `EnableRelayMfeProtection`, `RelayMfeTriggerDollars`, `RelayMfeFloorDollars`, `EnableSecondaryT1ReducedTp`, `SecondaryT1TpDollars`) y sus contadores/helpers auxiliares.
+- **Próxima Iteración Pendiente:** Diseño desde cero (**Esqueleto Estructural**) de la **Mejora #3 ("Dumbo Precoz": 1ra vela flotando fuera de Banda Azul `1.75` con `EMA 200` + `Midline` inclinadas)**.
