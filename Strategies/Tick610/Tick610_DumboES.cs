@@ -111,13 +111,19 @@ namespace NinjaTrader.NinjaScript.Strategies
         private DateTime       dumboQuarantineEndTime   = DateTime.MinValue; // Cuarentena de saciedad (10 min)
 
         // Niveles de Precio del Trade Activo
-        private double entryPriceGlobal      = 0.0;
-        private double currentSlPriceGlobal  = 0.0;
-        private double currentTpPriceGlobal  = 0.0;
-        private double relayHardCapSlGlobal  = 0.0;   // v6.1: Tope StopMarket intrabar para relevos T2/T3
-        private int    entryBarGlobal        = -1;
-        private double t1MaxFavorableTicks   = 0.0;   // Máximo MFE alcanzado en ticks durante Ticket 1
-        private int    t1MfeLockStage        = 0;     // 0 = Libre | 1 = Nivel 1 (+4tk) | 2 = Nivel 2 (+20tk)
+        private double entryPriceGlobal         = 0.0;
+        private double currentSlPriceGlobal     = 0.0;
+        private double currentTpPriceGlobal     = 0.0;
+        private double relayHardCapSlGlobal     = 0.0;   // v6.1: Tope StopMarket intrabar para relevos T2/T3
+        private int    entryBarGlobal           = -1;
+        private double t1MaxFavorableTicks      = 0.0;   // Máximo MFE alcanzado en ticks durante Ticket 1
+        private int    t1MfeLockStage           = 0;     // 0 = Libre | 1 = Nivel 1 (+4tk) | 2 = Nivel 2 (+20tk)
+        private bool   t1BlueBandTrailActive    = false; // Mejora 1A: true si T1 pasó su SL a Banda Azul 1.75 por MFE
+        private bool   relayUseOuterBandSl      = false; // Mejora 1B: true si T2/T3 inició afuera de Banda 3.5 y ancla ahí su SL
+        private double relayMaxFavorableTicks   = 0.0;   // Mejora 1B: Máximo MFE alcanzado en ticks durante T2/T3
+        private bool   relayMfeFloorActive      = false; // Mejora 1B: true si T2/T3 activó el piso SL tras MFE en $ USD
+        private int    t1CountInLongAbyss       = 0;     // Mejora 2: # de T1 alcistas disparados en el envión actual de EMA 200
+        private int    t1CountInShortAbyss      = 0;     // Mejora 2: # de T1 bajistas disparados en el envión actual de EMA 200
 
         // Control de Interfaz WPF (Botón de Pánico)
         private Chart  chartWindow           = null;
@@ -222,6 +228,18 @@ namespace NinjaTrader.NinjaScript.Strategies
                 T1MfeLock2TriggerTicks                      = 42;     // Nivel 2: al tocar +42 ticks ($52.50 MES), blinda ganancia fuerte
                 T1MfeLock2ProfitTicks                       = 20;     // Nivel 2: piso mínimo asegurado (+20 ticks = +$23.70 USD netos MES)
 
+                // Switches A/B Nuevos (Mejora #1 y #2 — apagados por defecto = paridad 100% v7.0)
+                EnableT1BlueBandMfeTrail                    = false;  // Mejora 1A: false por defecto (T1 respira hasta Midline)
+                T1BlueBandMfeTriggerDollars                 = 35.0;   // Mejora 1A: MFE en $ USD para mudar SL de T1 a Banda Azul 1.75
+                T1BlueBandBufferTicks                       = 1;      // Mejora 1A: Colchón en ticks detrás de Banda Azul 1.75
+                EnableRelayOuterBandSl                      = false;  // Mejora 1B: false por defecto (T2/T3 en Banda Azul 1.75)
+                RelayOuterBandBufferTicks                   = 1;      // Mejora 1B: Colchón en ticks detrás de Banda Grande 3.5
+                EnableRelayMfeProtection                    = false;  // Mejora 1B: false por defecto (sin piso por MFE en T2/T3)
+                RelayMfeTriggerDollars                      = 15.0;   // Mejora 1B: MFE en $ USD para activar piso SL en T2/T3 (mitad de $30)
+                RelayMfeFloorDollars                        = 0.0;    // Mejora 1B: Piso SL en $ USD tras tocar MFE (0 = BE, -5 = máx -$5)
+                EnableSecondaryT1ReducedTp                  = false;  // Mejora 2: false por defecto (todo T1 busca $60)
+                SecondaryT1TpDollars                        = 40.0;   // Mejora 2: TP en $ USD para T1 secundarios dentro del mismo envión EMA 200
+
                 // 09. Gestión de Seguridad y Cuarentena
                 QuarantineMinutes                           = 0;      // v5.4: 0 min por defecto (Puerto 50% filtra estructuralmente sin ceguera por reloj)
                 MaxCatastrophicStopTicks                    = 80;     // Stop de emergencia máximo absoluto (80 ticks = 20 pts = $100 MES / $1000 ES)
@@ -325,6 +343,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             // Protección de datos suficientes
             if (CurrentBar < Math.Max(BarsRequiredToTrade, Math.Max(EmaPeriod, MinBarsEmaOpposite)))
                 return;
+
+            // Mejora #2: Al iniciar una nueva sesión RTH reiniciamos el conteo de envión EMA 200 del día previo
+            if (Bars.IsFirstBarOfSession)
+            {
+                t1CountInLongAbyss = 0;
+                t1CountInShortAbyss = 0;
+            }
 
             // 1. ACTUALIZAR CONTADORES DE MERCADO
             UpdateMarketCounters();
@@ -587,25 +612,35 @@ namespace NinjaTrader.NinjaScript.Strategies
             entryPriceGlobal = Close[0];
             entryBarGlobal = CurrentBar;
             relayHardCapSlGlobal = 0.0;
+            relayUseOuterBandSl = false;
+            relayMaxFavorableTicks = 0.0;
+            relayMfeFloorActive = false;
 
             // Determinar meta de Take Profit según el ticket
             double targetDollars = (ticketNumber <= 3) ? Ticket23TpDollars : Ticket4PlusTpDollars;
             double effectiveTargetDollars = GetEffectiveDollars(targetDollars);
-            double tpTicks = Math.Round(effectiveTargetDollars / (Contracts * Instrument.MasterInstrument.PointValue * TickSize));
+            double tpTicks = Math.Round(DollarsToTicks(targetDollars));
 
-            // DETERMINAR STOP LOSS PARA RELEVOS (v5.1: T2/T3 en Línea Azul para respirar | T4+ Trailing Escudo Configurable $10)
+            // DETERMINAR STOP LOSS PARA RELEVOS (v5.1: T2/T3 en Línea Azul o Banda 3.5 por Switch | T4+ Trailing Escudo $20)
             string stagedDetail = "";
             int slTicksT4 = 0;
             if (ticketNumber >= 4)
             {
-                // Ticket 4 en adelante (v5.1): Trailing Escudo a distancia fija en dólares (por defecto $10 USD en MES = 8 ticks / 2 puntos)
+                // Ticket 4 en adelante (v5.1): Trailing Escudo a distancia fija en dólares
                 double effectiveSlDollars = GetEffectiveDollars(Ticket4PlusTrailingSlDollars);
-                slTicksT4 = (int)Math.Round(effectiveSlDollars / (Contracts * Instrument.MasterInstrument.PointValue * TickSize));
+                slTicksT4 = (int)Math.Round(DollarsToTicks(Ticket4PlusTrailingSlDollars));
                 stagedDetail = string.Format("Trailing Escudo -${0:F0} USD ({1}tk)", effectiveSlDollars, slTicksT4);
+            }
+            else if (EnableRelayOuterBandSl
+                     && (direction == MarketPosition.Long ? (entryPriceGlobal > keltnerBig.Upper[0]) : (entryPriceGlobal < keltnerBig.Lower[0])))
+            {
+                // Mejora 1B: Si T2/T3 nace afuera de Banda Grande 3.5, ancla ahí su SL desde la apertura
+                relayUseOuterBandSl = true;
+                stagedDetail = string.Format("En Banda Grande 3.5 (±{0}tk, Switch 11)", RelayOuterBandBufferTicks);
             }
             else
             {
-                // Tickets 2 y 3: SL anclado directamente en la Línea Azul (Banda Gatillo) con 1 tick de respiro (Sin asfixia)
+                // Tickets 2 y 3 estándar: SL anclado directamente en la Línea Azul (Banda Gatillo) con 1 tick de respiro
                 stagedDetail = string.Format("En {0} (Respiro Estructural)", GetTriggerBandName());
             }
 
@@ -617,13 +652,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                 currentTpPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(entryPriceGlobal + (tpTicks * TickSize));
                 if (ticketNumber >= 4)
                 {
-                    // T4+: SL Inicial a slTicksT4 por debajo de la entrada (Trailing Escudo de $10 USD)
+                    // T4+: SL Inicial a slTicksT4 por debajo de la entrada
                     currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(entryPriceGlobal - (slTicksT4 * TickSize));
                 }
                 else
                 {
-                    // T2 y T3: en Banda Gatillo Superior - 1 tick, con StopMarket duro intrabar (v6.1 MEJORA-D2)
-                    currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(triggerUpper - (1 * TickSize));
+                    // T2 y T3: Banda Grande 3.5 (si aplica Switch 11) o Banda Gatillo Superior - 1 tick
+                    double anchorSl = relayUseOuterBandSl
+                        ? (keltnerBig.Upper[0] - (RelayOuterBandBufferTicks * TickSize))
+                        : (triggerUpper - (1 * TickSize));
+                    currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(anchorSl);
                     if (RelayMaxSlTicks > 0)
                     {
                         relayHardCapSlGlobal = Instrument.MasterInstrument.RoundToTickSize(entryPriceGlobal - (RelayMaxSlTicks * TickSize));
@@ -659,8 +697,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
                 else
                 {
-                    // T2 y T3: en Banda Gatillo Inferior + 1 tick, con StopMarket duro intrabar (v6.1 MEJORA-D2)
-                    currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(triggerLower + (1 * TickSize));
+                    // T2 y T3: Banda Grande 3.5 (si aplica Switch 11) o Banda Gatillo Inferior + 1 tick
+                    double anchorSl = relayUseOuterBandSl
+                        ? (keltnerBig.Lower[0] + (RelayOuterBandBufferTicks * TickSize))
+                        : (triggerLower + (1 * TickSize));
+                    currentSlPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(anchorSl);
                     if (RelayMaxSlTicks > 0)
                     {
                         relayHardCapSlGlobal = Instrument.MasterInstrument.RoundToTickSize(entryPriceGlobal + (RelayMaxSlTicks * TickSize));
@@ -815,9 +856,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             entryBarGlobal = CurrentBar;
             t1MaxFavorableTicks = 0.0;
             t1MfeLockStage = 0;
+            t1BlueBandTrailActive = false;
 
-            double effectiveTpDollars = GetEffectiveDollars(Ticket1TpDollars);
-            double tpTicks = Math.Round(effectiveTpDollars / (Contracts * Instrument.MasterInstrument.PointValue * TickSize));
+            t1CountInLongAbyss++;
+            bool useSecondaryTp = EnableSecondaryT1ReducedTp && (t1CountInLongAbyss >= 2);
+            double chosenTpDollars = useSecondaryTp ? SecondaryT1TpDollars : Ticket1TpDollars;
+            double effectiveTpDollars = GetEffectiveDollars(chosenTpDollars);
+            double tpTicks = Math.Round(DollarsToTicks(chosenTpDollars));
             currentTpPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(entryPriceGlobal + (tpTicks * TickSize));
 
             // SL Clásico en Banda Media (Línea Blanca - SlBufferTicks) para permitir respiro estructural al despegue
@@ -829,12 +874,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (journalExporter != null) journalExporter.BeginCampaignCapture();
             PrintAndBuffer(string.Format("*************************************************************************************************************\n" +
-                                "{0} - [EQUIPO DUMBO v{1} | ¡DESPEGUE TICKET 1 ALCISTA DISPARADO!] Separación: +{2:F1}tk (mín {3}tk).\n" +
+                                "{0} - [EQUIPO DUMBO v{1} | ¡DESPEGUE TICKET 1 ALCISTA DISPARADO! (Envión #{18})] Separación: +{2:F1}tk (mín {3}tk).\n" +
                                 ">>> DETALLE: Entrada: {4:F2} | TP Limit: {5:F2} (+${6:F0} USD / {7}tk) | SL Midline: {8:F2} (Banda Media -{9}tk) | Gatillo: " + GetTriggerBandName() + " | EMA200 Abismo: {10}b (Dist Banda 3.5: {17:F1}tk)\n" +
                                 ">>> AUDITORÍA TEMA 9: [tema9[0]: {11:F2} | tema9[1]: {12:F2} | tema9[{13}]: {14:F2} | Slope: {15:F2}tk | RequireTemaSlope: {16}]\n" +
                                 "*************************************************************************************************************",
                 Time[0], STRATEGY_VERSION, separationTicks, MinSeparationFromBand35Ticks, entryPriceGlobal, currentTpPriceGlobal, effectiveTpDollars, tpTicks, currentSlPriceGlobal, SlBufferTicks, barsEmaBelowOppositeCount,
-                tema9[0], tema9[1], TemaSlopeLookback, tema9[TemaSlopeLookback], temaSlope, RequireTemaSlope, emaDistFromBigBandTicks));
+                tema9[0], tema9[1], TemaSlopeLookback, tema9[TemaSlopeLookback], temaSlope, RequireTemaSlope, emaDistFromBigBandTicks, t1CountInLongAbyss));
             CaptureDumboEntrySnapshot(1, MarketPosition.Long, separationTicks, emaDistFromBigBandTicks, emaSlope, temaSlope, Math.Abs(entryPriceGlobal - currentSlPriceGlobal) / TickSize, barsEmaBelowOppositeCount);
         }
 
@@ -848,9 +893,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             entryBarGlobal = CurrentBar;
             t1MaxFavorableTicks = 0.0;
             t1MfeLockStage = 0;
+            t1BlueBandTrailActive = false;
 
-            double effectiveTpDollars = GetEffectiveDollars(Ticket1TpDollars);
-            double tpTicks = Math.Round(effectiveTpDollars / (Contracts * Instrument.MasterInstrument.PointValue * TickSize));
+            t1CountInShortAbyss++;
+            bool useSecondaryTp = EnableSecondaryT1ReducedTp && (t1CountInShortAbyss >= 2);
+            double chosenTpDollars = useSecondaryTp ? SecondaryT1TpDollars : Ticket1TpDollars;
+            double effectiveTpDollars = GetEffectiveDollars(chosenTpDollars);
+            double tpTicks = Math.Round(DollarsToTicks(chosenTpDollars));
             currentTpPriceGlobal = Instrument.MasterInstrument.RoundToTickSize(entryPriceGlobal - (tpTicks * TickSize));
 
             // SL Clásico en Banda Media (Línea Blanca + SlBufferTicks) para permitir respiro estructural al despegue
@@ -862,12 +911,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (journalExporter != null) journalExporter.BeginCampaignCapture();
             PrintAndBuffer(string.Format("*************************************************************************************************************\n" +
-                                "{0} - [EQUIPO DUMBO v{1} | ¡DESPEGUE TICKET 1 BAJISTA DISPARADO!] Separación: +{2:F1}tk (mín {3}tk).\n" +
+                                "{0} - [EQUIPO DUMBO v{1} | ¡DESPEGUE TICKET 1 BAJISTA DISPARADO! (Envión #{18})] Separación: +{2:F1}tk (mín {3}tk).\n" +
                                 ">>> DETALLE: Entrada: {4:F2} | TP Limit: {5:F2} (+${6:F0} USD / {7}tk) | SL Midline: {8:F2} (Banda Media +{9}tk) | Gatillo: " + GetTriggerBandName() + " | EMA200 Abismo: {10}b (Dist Banda 3.5: {17:F1}tk)\n" +
                                 ">>> AUDITORÍA TEMA 9: [tema9[0]: {11:F2} | tema9[1]: {12:F2} | tema9[{13}]: {14:F2} | Slope: {15:F2}tk | RequireTemaSlope: {16}]\n" +
                                 "*************************************************************************************************************",
                 Time[0], STRATEGY_VERSION, separationTicks, MinSeparationFromBand35Ticks, entryPriceGlobal, currentTpPriceGlobal, effectiveTpDollars, tpTicks, currentSlPriceGlobal, SlBufferTicks, barsEmaAboveOppositeCount,
-                tema9[0], tema9[1], TemaSlopeLookback, tema9[TemaSlopeLookback], temaSlope, RequireTemaSlope, emaDistFromBigBandTicks));
+                tema9[0], tema9[1], TemaSlopeLookback, tema9[TemaSlopeLookback], temaSlope, RequireTemaSlope, emaDistFromBigBandTicks, t1CountInShortAbyss));
             CaptureDumboEntrySnapshot(1, MarketPosition.Short, separationTicks, emaDistFromBigBandTicks, emaSlope, temaSlope, Math.Abs(currentSlPriceGlobal - entryPriceGlobal) / TickSize, barsEmaAboveOppositeCount);
         }
 
@@ -896,21 +945,19 @@ namespace NinjaTrader.NinjaScript.Strategies
                 bool slUpgradedByMfeThisBar = false;
                 if (currentTicketNumber == 1)
                 {
-                    // Ticket 1: Trailing dinámico persiguiendo a la Banda Media (Midline - SlBufferTicks) + Candado MFE
-                    double baseMidlineSl = Instrument.MasterInstrument.RoundToTickSize(keltnerBig.Midline[0] - (SlBufferTicks * TickSize));
-                    candidateSl = ApplyT1MfeLock(true, baseMidlineSl, out slUpgradedByMfeThisBar);
+                    // Ticket 1: Trailing dinámico (Midline o Banda Azul 1.75 por Switch 1A) + Candado MFE opcional
+                    candidateSl = ComputeT1CandidateSl(true, out slUpgradedByMfeThisBar);
                 }
                 else if (currentTicketNumber >= 4)
                 {
-                    // Tickets 4+ (v5.1): Trailing Escudo persiguiendo al máximo de la barra a distancia fija en dólares ($10 USD = 8 ticks)
-                    double effectiveSlDollars = GetEffectiveDollars(Ticket4PlusTrailingSlDollars);
-                    double slTicks = Math.Round(effectiveSlDollars / (Contracts * Instrument.MasterInstrument.PointValue * TickSize));
+                    // Tickets 4+ (v5.1): Trailing Escudo persiguiendo al máximo de la barra a distancia fija en dólares
+                    double slTicks = Math.Round(DollarsToTicks(Ticket4PlusTrailingSlDollars));
                     candidateSl = Instrument.MasterInstrument.RoundToTickSize(High[0] - (slTicks * TickSize));
                 }
                 else
                 {
-                    // Tickets 2 y 3 (v5.0): acompaña directamente en la Banda Gatillo con 1 tick de respiro (Sin asfixia)
-                    candidateSl = Instrument.MasterInstrument.RoundToTickSize(GetTriggerBandUpper(0) - (1 * TickSize));
+                    // Tickets 2 y 3: Banda Grande 3.5 (si aplica Switch 11) o Banda Gatillo + piso MFE opcional (Switch 13)
+                    candidateSl = ComputeRelay23CandidateSl(true, out slUpgradedByMfeThisBar);
                 }
 
                 if (candidateSl > currentSlPriceGlobal)
@@ -940,21 +987,19 @@ namespace NinjaTrader.NinjaScript.Strategies
                 bool slUpgradedByMfeThisBar = false;
                 if (currentTicketNumber == 1)
                 {
-                    // Ticket 1: Trailing dinámico persiguiendo a la Banda Media (Midline + SlBufferTicks) + Candado MFE
-                    double baseMidlineSl = Instrument.MasterInstrument.RoundToTickSize(keltnerBig.Midline[0] + (SlBufferTicks * TickSize));
-                    candidateSl = ApplyT1MfeLock(false, baseMidlineSl, out slUpgradedByMfeThisBar);
+                    // Ticket 1: Trailing dinámico (Midline o Banda Azul 1.75 por Switch 1A) + Candado MFE opcional
+                    candidateSl = ComputeT1CandidateSl(false, out slUpgradedByMfeThisBar);
                 }
                 else if (currentTicketNumber >= 4)
                 {
-                    // Tickets 4+ (v5.1): Trailing Escudo persiguiendo al mínimo de la barra a distancia fija en dólares ($10 USD = 8 ticks)
-                    double effectiveSlDollars = GetEffectiveDollars(Ticket4PlusTrailingSlDollars);
-                    double slTicks = Math.Round(effectiveSlDollars / (Contracts * Instrument.MasterInstrument.PointValue * TickSize));
+                    // Tickets 4+ (v5.1): Trailing Escudo persiguiendo al mínimo de la barra a distancia fija en dólares
+                    double slTicks = Math.Round(DollarsToTicks(Ticket4PlusTrailingSlDollars));
                     candidateSl = Instrument.MasterInstrument.RoundToTickSize(Low[0] + (slTicks * TickSize));
                 }
                 else
                 {
-                    // Tickets 2 y 3 (v5.0): acompaña directamente en la Banda Gatillo con 1 tick de respiro (Sin asfixia)
-                    candidateSl = Instrument.MasterInstrument.RoundToTickSize(GetTriggerBandLower(0) + (1 * TickSize));
+                    // Tickets 2 y 3: Banda Grande 3.5 (si aplica Switch 11) o Banda Gatillo + piso MFE opcional (Switch 13)
+                    candidateSl = ComputeRelay23CandidateSl(false, out slUpgradedByMfeThisBar);
                 }
 
                 if (candidateSl < currentSlPriceGlobal)
@@ -995,6 +1040,97 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (Close[0] < relayHardCapSlGlobal)
                     ExitShortStopMarket(0, true, Contracts, relayHardCapSlGlobal, slCapExitName, entryName);
             }
+        }
+
+        // =================================================================================================
+        // HELPERS DE TRAILING SL Y CONVERSIÓN EN $ USD (Mejora #1A T1->Banda Azul | Mejora #1B T2/T3)
+        // =================================================================================================
+        private double DollarsToTicks(double mesBaseDollars)
+        {
+            double dollarPerTickAllContracts = Contracts * Instrument.MasterInstrument.PointValue * TickSize;
+            return (dollarPerTickAllContracts > 0.0) ? (GetEffectiveDollars(mesBaseDollars) / dollarPerTickAllContracts) : 0.0;
+        }
+
+        private double ComputeT1CandidateSl(bool isLong, out bool upgradedThisBar)
+        {
+            upgradedThisBar = false;
+            double barMfeTicks = isLong ? ((High[0] - entryPriceGlobal) / TickSize) : ((entryPriceGlobal - Low[0]) / TickSize);
+            if (barMfeTicks > t1MaxFavorableTicks)
+                t1MaxFavorableTicks = barMfeTicks;
+
+            double baseSl = isLong
+                ? Instrument.MasterInstrument.RoundToTickSize(keltnerBig.Midline[0] - (SlBufferTicks * TickSize))
+                : Instrument.MasterInstrument.RoundToTickSize(keltnerBig.Midline[0] + (SlBufferTicks * TickSize));
+
+            // Mejora #1A: Cuando T1 supera el MFE en $ USD configurado, muda el trailing SL de Midline a Banda Azul 1.75
+            if (EnableT1BlueBandMfeTrail)
+            {
+                double triggerTicks = DollarsToTicks(T1BlueBandMfeTriggerDollars);
+                if (!t1BlueBandTrailActive && t1MaxFavorableTicks >= triggerTicks)
+                {
+                    t1BlueBandTrailActive = true;
+                    double jumpSl = isLong
+                        ? Instrument.MasterInstrument.RoundToTickSize(keltnerSmall.Upper[0] - (T1BlueBandBufferTicks * TickSize))
+                        : Instrument.MasterInstrument.RoundToTickSize(keltnerSmall.Lower[0] + (T1BlueBandBufferTicks * TickSize));
+                    bool improves = isLong ? (jumpSl > currentSlPriceGlobal) : (jumpSl < currentSlPriceGlobal);
+                    if (improves)
+                        upgradedThisBar = true;
+
+                    PrintAndBuffer(string.Format("{0} - [EQUIPO DUMBO v{1} | SALTO SL T1 A BANDA AZUL ({2})] MFE {3:F1}tk >= {4:F1}tk (${5:F0}) -> SL pasa de Midline a Banda Azul 1.75 ({6:F2}).",
+                        Time[0], STRATEGY_VERSION, isLong ? "LONG" : "SHORT", t1MaxFavorableTicks, triggerTicks, GetEffectiveDollars(T1BlueBandMfeTriggerDollars), jumpSl));
+                }
+
+                if (t1BlueBandTrailActive)
+                {
+                    double blueSl = isLong
+                        ? Instrument.MasterInstrument.RoundToTickSize(keltnerSmall.Upper[0] - (T1BlueBandBufferTicks * TickSize))
+                        : Instrument.MasterInstrument.RoundToTickSize(keltnerSmall.Lower[0] + (T1BlueBandBufferTicks * TickSize));
+                    baseSl = isLong ? Math.Max(baseSl, blueSl) : Math.Min(baseSl, blueSl);
+                }
+            }
+
+            bool lockUpgraded;
+            double finalSl = ApplyT1MfeLock(isLong, baseSl, out lockUpgraded);
+            if (lockUpgraded)
+                upgradedThisBar = true;
+            return finalSl;
+        }
+
+        private double ComputeRelay23CandidateSl(bool isLong, out bool upgradedThisBar)
+        {
+            upgradedThisBar = false;
+            double bandSl = relayUseOuterBandSl
+                ? (isLong
+                    ? Instrument.MasterInstrument.RoundToTickSize(keltnerBig.Upper[0] - (RelayOuterBandBufferTicks * TickSize))
+                    : Instrument.MasterInstrument.RoundToTickSize(keltnerBig.Lower[0] + (RelayOuterBandBufferTicks * TickSize)))
+                : (isLong
+                    ? Instrument.MasterInstrument.RoundToTickSize(GetTriggerBandUpper(0) - (1 * TickSize))
+                    : Instrument.MasterInstrument.RoundToTickSize(GetTriggerBandLower(0) + (1 * TickSize)));
+
+            if (!EnableRelayMfeProtection)
+                return bandSl;
+
+            double barMfeTicks = isLong ? ((High[0] - entryPriceGlobal) / TickSize) : ((entryPriceGlobal - Low[0]) / TickSize);
+            if (barMfeTicks > relayMaxFavorableTicks)
+                relayMaxFavorableTicks = barMfeTicks;
+
+            double triggerTicks = DollarsToTicks(RelayMfeTriggerDollars);
+            double floorOffsetTicks = DollarsToTicks(RelayMfeFloorDollars);
+            double floorSl = Instrument.MasterInstrument.RoundToTickSize(
+                isLong ? (entryPriceGlobal + (floorOffsetTicks * TickSize)) : (entryPriceGlobal - (floorOffsetTicks * TickSize)));
+
+            if (!relayMfeFloorActive && relayMaxFavorableTicks >= triggerTicks)
+            {
+                relayMfeFloorActive = true;
+                bool improves = isLong ? (floorSl > currentSlPriceGlobal) : (floorSl < currentSlPriceGlobal);
+                if (improves)
+                    upgradedThisBar = true;
+
+                PrintAndBuffer(string.Format("{0} - [EQUIPO DUMBO v{1} | PROTECCIÓN MFE T{2} ({3})] MFE {4:F1}tk >= {5:F1}tk (${6:F0}) -> Piso SL asegurado en {7:F2} ({8:+0.#;-0.#;0} USD).",
+                    Time[0], STRATEGY_VERSION, currentTicketNumber, isLong ? "LONG" : "SHORT", relayMaxFavorableTicks, triggerTicks, GetEffectiveDollars(RelayMfeTriggerDollars), floorSl, GetEffectiveDollars(RelayMfeFloorDollars)));
+            }
+
+            return relayMfeFloorActive ? (isLong ? Math.Max(bandSl, floorSl) : Math.Min(bandSl, floorSl)) : bandSl;
         }
 
         // =================================================================================================
@@ -1091,6 +1227,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             else
             {
                 barsEmaBelowOppositeCount = 0;
+                t1CountInLongAbyss = 0;
             }
 
             if (emaVal > upperOpposite)
@@ -1105,6 +1242,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             else
             {
                 barsEmaAboveOppositeCount = 0;
+                t1CountInShortAbyss = 0;
             }
 
             double triggerUpper = GetTriggerBandUpper(0);
@@ -1288,6 +1426,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 lastCompletedTicket = 0;
                 t1MaxFavorableTicks = 0.0;
                 t1MfeLockStage = 0;
+                t1BlueBandTrailActive = false;
+                relayUseOuterBandSl = false;
+                relayMaxFavorableTicks = 0.0;
+                relayMfeFloorActive = false;
                 relayHardCapSlGlobal = 0.0;
             }
 
@@ -1537,6 +1679,52 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int T1MfeLock2ProfitTicks { get; set; }
 
         [NinjaScriptProperty]
+        [Display(Name = "8. Activar Salto SL T1 a Banda Azul (MFE $)", Description = "Mejora 1A: false (paridad v7.0). true: al tocar el MFE en $ USD configurado, muda el trailing SL de T1 desde la Línea Blanca a Banda Azul 1.75.", GroupName = "00. Laboratorio / Switches A-B", Order = 8)]
+        public bool EnableT1BlueBandMfeTrail { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(5.0, 60.0)]
+        [Display(Name = "9. T1 MFE Salto a Banda Azul ($ USD)", Description = "Mejora 1A: MFE en dólares MES para pasar SL de T1 a Banda Azul 1.75 (ej. $30 o $35 USD; auto-escala en ES/contratos).", GroupName = "00. Laboratorio / Switches A-B", Order = 9)]
+        public double T1BlueBandMfeTriggerDollars { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 10)]
+        [Display(Name = "10. T1 Respiro detrás Banda Azul (Ticks)", Description = "Mejora 1A: Colchón en ticks detrás de Banda Azul 1.75 cuando salta el SL de T1 (1 tick por defecto).", GroupName = "00. Laboratorio / Switches A-B", Order = 10)]
+        public int T1BlueBandBufferTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "11. T2/T3 SL Inicial en Banda 3.5 (si Afuera)", Description = "Mejora 1B: false (paridad v7.0). true: si T2/T3 entra afuera de Banda Grande 3.5, ancla su SL ahí en vez de Banda Azul 1.75.", GroupName = "00. Laboratorio / Switches A-B", Order = 11)]
+        public bool EnableRelayOuterBandSl { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 10)]
+        [Display(Name = "12. T2/T3 Respiro detrás Banda 3.5 (Ticks)", Description = "Mejora 1B: Colchón en ticks detrás de Banda Grande 3.5 para T2/T3 (1 tick por defecto).", GroupName = "00. Laboratorio / Switches A-B", Order = 12)]
+        public int RelayOuterBandBufferTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "13. Activar Protección MFE en T2/T3 ($)", Description = "Mejora 1B: false (paridad v7.0). true: al llegar al MFE en $ USD (ej. $15 = mitad de $30), protege un piso en dólares.", GroupName = "00. Laboratorio / Switches A-B", Order = 13)]
+        public bool EnableRelayMfeProtection { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(2.0, 40.0)]
+        [Display(Name = "14. T2/T3 MFE Protección ($ USD)", Description = "Mejora 1B: MFE en dólares MES requerido en T2/T3 para activar piso SL ($15 USD por defecto).", GroupName = "00. Laboratorio / Switches A-B", Order = 14)]
+        public double RelayMfeTriggerDollars { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(-30.0, 25.0)]
+        [Display(Name = "15. T2/T3 Piso SL tras MFE ($ USD)", Description = "Mejora 1B: Piso SL en dólares tras tocar el MFE en T2/T3 (0 = Break-Even exacto; -5 = máx pérdida -$5; +2 = BE con colchón).", GroupName = "00. Laboratorio / Switches A-B", Order = 15)]
+        public double RelayMfeFloorDollars { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "16. Activar TP Reducido en T1 Secundario", Description = "Mejora 2: false (paridad v7.0). true: solo el 1er T1 del envión EMA 200 busca $60; del 2do T1 en adelante busca TP reducido mientras EMA 200 siga afuera.", GroupName = "00. Laboratorio / Switches A-B", Order = 16)]
+        public bool EnableSecondaryT1ReducedTp { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(10.0, 60.0)]
+        [Display(Name = "17. TP T1 Secundario ($ USD)", Description = "Mejora 2: Meta de TP en dólares MES para el 2do+ T1 del mismo envión (ej. $30 o $40 USD).", GroupName = "00. Laboratorio / Switches A-B", Order = 17)]
+        public double SecondaryT1TpDollars { get; set; }
+
+        [NinjaScriptProperty]
         [Range(0, 60)]
         [Display(Name = "Minutos Cuarentena de Saciedad", Description = "Minutos de congelamiento tras finalizar campaña o SL secundario (por defecto: 0 min - v5.4)", GroupName = "09. Gestión de Seguridad y Cuarentena", Order = 1)]
         public int QuarantineMinutes { get; set; }
@@ -1616,6 +1804,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                 { "RequireT1TriggerCandleColor", RequireT1TriggerCandleColor },
                 { "SlBufferTicks", SlBufferTicks },
                 { "EnableT1MfeLock", EnableT1MfeLock },
+                { "EnableT1BlueBandMfeTrail", EnableT1BlueBandMfeTrail },
+                { "T1BlueBandMfeTriggerDollars", T1BlueBandMfeTriggerDollars },
+                { "T1BlueBandBufferTicks", T1BlueBandBufferTicks },
+                { "EnableRelayOuterBandSl", EnableRelayOuterBandSl },
+                { "RelayOuterBandBufferTicks", RelayOuterBandBufferTicks },
+                { "EnableRelayMfeProtection", EnableRelayMfeProtection },
+                { "RelayMfeTriggerDollars", RelayMfeTriggerDollars },
+                { "RelayMfeFloorDollars", RelayMfeFloorDollars },
+                { "EnableSecondaryT1ReducedTp", EnableSecondaryT1ReducedTp },
+                { "SecondaryT1TpDollars", SecondaryT1TpDollars },
                 { "T1MfeLock1TriggerTicks", T1MfeLock1TriggerTicks },
                 { "T1MfeLock1ProfitTicks", T1MfeLock1ProfitTicks },
                 { "T1MfeLock2TriggerTicks", T1MfeLock2TriggerTicks },
